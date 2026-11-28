@@ -68,8 +68,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # X11/OpenGL headers for GLFW (vcpkg port glfw3).
-          sudo apt-get install -y g++-14 clang-19 clang-tools-19 libxinerama-dev libxcursor-dev xorg-dev libglu1-mesa-dev pkg-config
+          # X11/OpenGL headers and autotools for GLFW and the X11 libraries vcpkg builds for it.
+          sudo apt-get install -y g++-14 clang-19 clang-tools-19 libxinerama-dev libxcursor-dev xorg-dev libglu1-mesa-dev pkg-config autoconf autoconf-archive automake libtool
 
       - name: Install LLVM from Homebrew
         if: runner.os == 'macOS'
