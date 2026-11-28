@@ -226,12 +226,23 @@ std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw, const De
       rgb = std::move(sharpened);
     }
 
-    if (meta.orientation == io::Orientation::Normal) {
-      return std::expected<RgbImage, PipelineError>{std::in_place, std::move(rgb)};
+    // Orientation (camera + user turns), straightening, crop.
+    const GeometryPlan geometry = geometry_plan(meta, settings);
+    const auto step = [&rgb](const auto& stage, const auto& params) {
+      RgbImage next;
+      stage.process(rgb, next, params);
+      rgb = std::move(next);
+    };
+    if (geometry.orientation != io::Orientation::Normal) {
+      step(OrientationStage{}, OrientationParams{.orientation = geometry.orientation});
     }
-    RgbImage oriented;
-    OrientationStage{}.process(rgb, oriented, {.orientation = meta.orientation});
-    return std::expected<RgbImage, PipelineError>{std::in_place, std::move(oriented)};
+    if (geometry.straighten) {
+      step(StraightenStage{}, *geometry.straighten);
+    }
+    if (geometry.crop) {
+      step(CropStage{}, *geometry.crop);
+    }
+    return std::expected<RgbImage, PipelineError>{std::in_place, std::move(rgb)};
   } catch (const std::bad_alloc&) {
     return fail(PipelineErrorCode::OutOfMemory, "not enough memory to develop the image");
   }

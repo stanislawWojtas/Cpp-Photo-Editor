@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 import rawdev.core;
 import rawdev.io;
@@ -124,6 +125,62 @@ TEST(Crop, KeepsThePixelsOfTheRegion) {
     EXPECT_FLOAT_EQ((p[0, 0]), static_cast<float>((1000 * c) + 11));
     EXPECT_FLOAT_EQ((p[1, 2]), static_cast<float>((1000 * c) + 23));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Settings and the whole pipeline
+// ---------------------------------------------------------------------------
+
+using rawdev::io::Orientation;
+
+TEST(GeometryPlan, CombinesTheCameraOrientationWithTheUserGeometry) {
+  rawdev::io::RawMetadata meta;
+  meta.orientation = Orientation::Rotate90CW;
+  EXPECT_TRUE(pl::geometry_plan({}, {}).empty());
+
+  const auto plan = pl::geometry_plan(meta, {.quarter_turns = -1, .straighten_degrees = 80.0, .crop = {.left = 0.5}});
+  EXPECT_EQ(plan.orientation, Orientation::Normal);  // the user turned the camera turn back
+  ASSERT_TRUE(plan.straighten.has_value());
+  EXPECT_DOUBLE_EQ(plan.straighten->degrees, pl::max_straighten_degrees);  // clamped
+  ASSERT_TRUE(plan.crop.has_value());
+  EXPECT_DOUBLE_EQ(plan.crop->crop.left, 0.5);
+}
+
+TEST(GeometryPlan, SameLookIgnoresOnlyTheGeometry) {
+  const pl::DevelopSettings base{.exposure_ev = 0.5};
+  EXPECT_TRUE(pl::same_look(base, {.exposure_ev = 0.5, .quarter_turns = 3, .crop = {.top = 0.2}}));
+  EXPECT_FALSE(pl::same_look(base, {.exposure_ev = 0.7}));
+  EXPECT_FALSE(pl::same_look(base, {.white_balance = pl::DaylightWhiteBalance{}, .exposure_ev = 0.5}));
+}
+
+/// A flat linear RGB file (no demosaicing) of width x height.
+[[nodiscard]] rawdev::io::RawImage flat_raw(std::size_t width, std::size_t height) {
+  rawdev::io::RawImage raw;
+  raw.metadata.white_level = 4000;
+  raw.data = rawdev::io::LinearRgbData{.pixels = rawdev::core::Image<std::uint16_t, 3>(width, height, 1000)};
+  return raw;
+}
+
+TEST(Develop, AppliesTurnsStraighteningAndCropInOrder) {
+  const auto raw = flat_raw(60, 40);
+  const pl::DevelopSettings look{.white_balance = pl::ManualWhiteBalance{}};
+
+  auto turned = look;
+  turned.quarter_turns = 1;
+  const auto a = pl::develop(raw, turned);
+  ASSERT_TRUE(a.has_value()) << a.error().message;
+  EXPECT_EQ(a->width(), 40U);
+  EXPECT_EQ(a->height(), 60U);
+
+  // The crop is taken from the turned and straightened image.
+  auto all = turned;
+  all.straighten_degrees = 5.0;
+  all.crop = {.left = 0.0, .top = 0.0, .right = 0.5, .bottom = 1.0};
+  const auto [w, h] = pl::straightened_size(40, 60, 5.0);
+  const auto b = pl::develop(raw, all);
+  ASSERT_TRUE(b.has_value()) << b.error().message;
+  EXPECT_EQ(b->width(), pl::crop_region(all.crop, w, h).width);
+  EXPECT_EQ(b->height(), h);
 }
 
 }  // namespace

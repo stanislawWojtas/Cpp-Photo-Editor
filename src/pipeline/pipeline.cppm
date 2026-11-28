@@ -328,7 +328,7 @@ struct CropRect {
 [[nodiscard]] core::Region crop_region(const CropRect& crop, std::size_t width, std::size_t height) noexcept;
 
 struct CropParams {
-  CropRect crop;
+  CropRect crop{};
 };
 
 /// Keeps the crop_region of the image. Output must be a different object.
@@ -453,19 +453,25 @@ static_assert(TileableStage<HotPixelStage>);
 // ---------------------------------------------------------------------------
 
 /// White balance chosen by the camera (falls back to daylight if absent).
-struct AsShotWhiteBalance {};
+struct AsShotWhiteBalance {
+  friend bool operator==(const AsShotWhiteBalance&, const AsShotWhiteBalance&) = default;
+};
 /// Daylight (D65) white balance from the camera colour matrix.
-struct DaylightWhiteBalance {};
+struct DaylightWhiteBalance {
+  friend bool operator==(const DaylightWhiteBalance&, const DaylightWhiteBalance&) = default;
+};
 /// Explicit R, G, B multipliers.
 struct ManualWhiteBalance {
   float red = 1.0F;
   float green = 1.0F;
   float blue = 1.0F;
+  friend bool operator==(const ManualWhiteBalance&, const ManualWhiteBalance&) = default;
 };
 /// Colour temperature in kelvin (2000-25000) and tint (-100 green .. +100 magenta).
 struct TemperatureWhiteBalance {
   double kelvin = 6504.0;
   double tint = 0.0;
+  friend bool operator==(const TemperatureWhiteBalance&, const TemperatureWhiteBalance&) = default;
 };
 
 using WhiteBalanceSetting =
@@ -512,7 +518,34 @@ struct DevelopSettings {
   double filter_scale = 1.0;
   /// Replace hot pixels in the mosaic before demosaicing.
   bool remove_hot_pixels = true;
+
+  // The user's geometry, after the camera orientation and in this order:
+  /// Clockwise 90-degree turns (any integer, counted modulo 4).
+  int quarter_turns = 0;
+  /// Straightening in degrees, positive = clockwise, clamped to -45 .. 45.
+  double straighten_degrees = 0.0;
+  /// Crop of the turned and straightened image.
+  CropRect crop{};
+
+  friend bool operator==(const DevelopSettings&, const DevelopSettings&) = default;
 };
+
+/// The settings without the geometry are equal: the same pixels before the
+/// geometry stages (a session then only has to redo those).
+[[nodiscard]] bool same_look(const DevelopSettings& a, const DevelopSettings& b) noexcept;
+
+inline constexpr double max_straighten_degrees = 45.0;
+
+/// Geometry stages after the point stage and the filters; an empty optional
+/// (or Normal orientation) skips the stage.
+struct GeometryPlan {
+  /// The camera orientation followed by the user's quarter turns.
+  io::Orientation orientation = io::Orientation::Normal;
+  std::optional<StraightenParams> straighten{};
+  std::optional<CropParams> crop{};
+  [[nodiscard]] bool empty() const noexcept { return orientation == io::Orientation::Normal && !straighten && !crop; }
+};
+[[nodiscard]] GeometryPlan geometry_plan(const io::RawMetadata& metadata, const DevelopSettings& settings) noexcept;
 
 /// Filters to run after the point stage; empty optional = off.
 struct FilterPlan {
@@ -528,7 +561,8 @@ struct FilterPlan {
 /// White level must be above the black level; returns the error otherwise.
 [[nodiscard]] std::expected<BlackLevelParams, PipelineError> black_level_params(const io::RawMetadata& metadata);
 
-/// Runs every stage. The result is gamma-encoded sRGB in [0, 1], upright.
+/// Runs every stage. The result is gamma-encoded sRGB in [0, 1], upright,
+/// then turned, straightened and cropped as the settings say.
 [[nodiscard]] std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw,
                                                              const DevelopSettings& settings = {});
 

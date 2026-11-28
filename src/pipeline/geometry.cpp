@@ -1,5 +1,5 @@
 // Implementation unit of rawdev.pipeline: the user's geometry after the
-// orientation (straightening by any angle, crop).
+// orientation (straightening by any angle, crop) and its plan.
 
 module;
 
@@ -8,10 +8,12 @@ module;
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <optional>
 
 module rawdev.pipeline;
 
 import rawdev.core;
+import rawdev.io;
 
 namespace rawdev::pipeline {
 
@@ -22,6 +24,30 @@ namespace {
 }
 
 }  // namespace
+
+// ---------------------------------------------------------------------------
+// Plan
+// ---------------------------------------------------------------------------
+
+bool same_look(const DevelopSettings& a, const DevelopSettings& b) noexcept {
+  DevelopSettings without_geometry = b;
+  without_geometry.quarter_turns = a.quarter_turns;
+  without_geometry.straighten_degrees = a.straighten_degrees;
+  without_geometry.crop = a.crop;
+  return a == without_geometry;
+}
+
+GeometryPlan geometry_plan(const io::RawMetadata& metadata, const DevelopSettings& settings) noexcept {
+  GeometryPlan plan{.orientation = rotate_orientation(metadata.orientation, settings.quarter_turns)};
+  const double degrees = std::clamp(settings.straighten_degrees, -max_straighten_degrees, max_straighten_degrees);
+  if (degrees != 0.0) {
+    plan.straighten = StraightenParams{.degrees = degrees};
+  }
+  if (settings.crop != CropRect{}) {
+    plan.crop = CropParams{.crop = settings.crop};
+  }
+  return plan;
+}
 
 // ---------------------------------------------------------------------------
 // Straighten
