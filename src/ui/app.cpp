@@ -162,7 +162,8 @@ struct App {
   std::string render_error;
   std::unique_ptr<engine::CancellableTask> export_task;
   std::shared_ptr<ExportStatus> export_status = std::make_shared<ExportStatus>();
-  bool show_help = false;  // opened from the Help menu
+  bool show_help = false;      // opened from the Help menu
+  bool show_original = false;  // preview with the default settings (before/after)
 };
 
 /// UTF-8 text of a path. path::string() converts to the ANSI code page on
@@ -427,6 +428,8 @@ void draw_controls(App& app) {
   }
 
   ImGui::SeparatorText("Develop");
+  // The sliders would change nothing visible while the original is shown.
+  ImGui::BeginDisabled(app.show_original);
   auto& s = app.sliders;
   slider_row("Exposure (EV)", s, &SliderState::exposure_ev, exposure_min, exposure_max, "%.2f");
   ImGui::SameLine();
@@ -454,8 +457,11 @@ void draw_controls(App& app) {
   if (ImGui::Button("Reset")) {
     s = SliderState{};
   }
+  ImGui::EndDisabled();
 
   ImGui::SeparatorText("Preview");
+  ImGui::Checkbox("Show original (\\)", &app.show_original);
+  ImGui::SetItemTooltip("The photo with the default settings, without your edits");
   ImGui::Text("Render: %.1f ms%s", app.render_ms, app.preview.busy() ? " (rendering...)" : "");
   if (!app.render_error.empty()) {
     ImGui::TextWrapped("Error: %s", app.render_error.c_str());
@@ -513,7 +519,16 @@ void draw_preview(const App& app) {
         std::min(area.x / static_cast<float>(app.texture_width), area.y / static_cast<float>(app.texture_height));
     const ImVec2 size{static_cast<float>(app.texture_width) * scale, static_cast<float>(app.texture_height) * scale};
     ImGui::SetCursorPos(ImVec2((area.x - size.x) * 0.5F, (area.y - size.y) * 0.5F));
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
     ImGui::Image(static_cast<ImTextureID>(app.texture), size);
+    if (app.show_original) {
+      const float pad = ImGui::GetFontSize() * 0.5F;
+      ImDrawList* draw = ImGui::GetWindowDrawList();
+      const ImVec2 text_size = ImGui::CalcTextSize("Original");
+      draw->AddRectFilled(corner, ImVec2(corner.x + text_size.x + (2 * pad), corner.y + text_size.y + (2 * pad)),
+                          IM_COL32(0, 0, 0, 160));
+      draw->AddText(ImVec2(corner.x + pad, corner.y + pad), IM_COL32(255, 255, 255, 255), "Original");
+    }
   } else {
     ImGui::TextDisabled("Open a RAW file (path on the left, or drop it here). Help: menu Help.");
   }
@@ -573,10 +588,11 @@ int run_gui(const std::string& initial_file) {
       glfwPollEvents();
 
       // A slider changed: cancel the outdated render and start a new one.
-      if (app.raw != nullptr && (app.render_pending || app.sliders != app.rendered_sliders)) {
-        app.rendered_sliders = app.sliders;
+      const SliderState shown = app.show_original ? SliderState{} : app.sliders;
+      if (app.raw != nullptr && (app.render_pending || shown != app.rendered_sliders)) {
+        app.rendered_sliders = shown;
         app.render_pending = false;
-        auto settings = to_settings(app.sliders);
+        auto settings = to_settings(shown);
         settings.filter_scale = app.preview_scale;  // smaller filter windows on the preview
         app.preview.request(settings);
       }
@@ -625,6 +641,9 @@ int run_gui(const std::string& initial_file) {
         }
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) {
           redo(app);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Backslash, false)) {
+          app.show_original = !app.show_original;
         }
       }
       draw_help(app);
