@@ -36,18 +36,26 @@ std::string data_to_json(const SettingsData& d) {
     white_balance["kelvin"] = d.kelvin;
     white_balance["tint"] = d.tint;
   }
-  const json document = {{"version", format_version},
-                         {"white_balance", white_balance},
-                         {"exposure_ev", d.exposure_ev},
-                         {"contrast", d.contrast},
-                         {"highlight_recovery", d.highlight_recovery},
-                         {"shadows", d.shadows},
-                         {"highlights", d.highlights},
-                         {"saturation", d.saturation},
-                         {"denoise", d.denoise},
-                         {"sharpen_amount", d.sharpen_amount},
-                         {"sharpen_radius", d.sharpen_radius},
-                         {"remove_hot_pixels", d.remove_hot_pixels}};
+  json document = {{"version", format_version},
+                   {"white_balance", white_balance},
+                   {"exposure_ev", d.exposure_ev},
+                   {"contrast", d.contrast},
+                   {"highlight_recovery", d.highlight_recovery},
+                   {"shadows", d.shadows},
+                   {"highlights", d.highlights},
+                   {"saturation", d.saturation},
+                   {"denoise", d.denoise},
+                   {"sharpen_amount", d.sharpen_amount},
+                   {"sharpen_radius", d.sharpen_radius},
+                   {"remove_hot_pixels", d.remove_hot_pixels}};
+  const bool has_geometry = d.quarter_turns % 4 != 0 || d.straighten_degrees != 0.0 || d.crop_left != 0.0 ||
+                            d.crop_top != 0.0 || d.crop_right != 1.0 || d.crop_bottom != 1.0;
+  if (has_geometry) {
+    document["geometry"] = {
+        {"quarter_turns", d.quarter_turns},
+        {"straighten_degrees", d.straighten_degrees},
+        {"crop", {{"left", d.crop_left}, {"top", d.crop_top}, {"right", d.crop_right}, {"bottom", d.crop_bottom}}}};
+  }
   return document.dump(2);
 }
 
@@ -88,6 +96,16 @@ std::expected<SettingsData, SettingsError> data_from_json(std::string_view text)
     read(document, "sharpen_amount", d.sharpen_amount);
     read(document, "sharpen_radius", d.sharpen_radius);
     read(document, "remove_hot_pixels", d.remove_hot_pixels);
+    if (const auto geometry = document.find("geometry"); geometry != document.end()) {
+      read(*geometry, "quarter_turns", d.quarter_turns);
+      read(*geometry, "straighten_degrees", d.straighten_degrees);
+      if (const auto crop = geometry->find("crop"); crop != geometry->end()) {
+        read(*crop, "left", d.crop_left);
+        read(*crop, "top", d.crop_top);
+        read(*crop, "right", d.crop_right);
+        read(*crop, "bottom", d.crop_bottom);
+      }
+    }
   } catch (const json::exception& error) {
     return std::unexpected<SettingsError>(
         SettingsError{.code = SettingsErrorCode::InvalidValue, .message = error.what()});

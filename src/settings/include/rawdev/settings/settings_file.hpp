@@ -55,7 +55,8 @@ namespace rawdev::settings {
                                                                               std::string_view name);
 
 /// Saves settings as preset `name`, creating dir if needed. An existing
-/// preset of that name is replaced.
+/// preset of that name is replaced. The geometry (turns, straightening,
+/// crop) belongs to one photo and is left out.
 [[nodiscard]] std::expected<void, SettingsError> save_preset(const std::filesystem::path& dir, std::string_view name,
                                                              const pipeline::DevelopSettings& settings);
 

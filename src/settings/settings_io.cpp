@@ -71,6 +71,12 @@ using Result = std::expected<pipeline::DevelopSettings, SettingsError>;
   d.sharpen_amount = s.sharpen_amount;
   d.sharpen_radius = s.sharpen_radius;
   d.remove_hot_pixels = s.remove_hot_pixels;
+  d.quarter_turns = s.quarter_turns;
+  d.straighten_degrees = s.straighten_degrees;
+  d.crop_left = s.crop.left;
+  d.crop_top = s.crop.top;
+  d.crop_right = s.crop.right;
+  d.crop_bottom = s.crop.bottom;
   return d;
 }
 
@@ -94,6 +100,9 @@ using Result = std::expected<pipeline::DevelopSettings, SettingsError>;
   s.sharpen_amount = d.sharpen_amount;
   s.sharpen_radius = d.sharpen_radius;
   s.remove_hot_pixels = d.remove_hot_pixels;
+  s.quarter_turns = d.quarter_turns;
+  s.straighten_degrees = d.straighten_degrees;
+  s.crop = {.left = d.crop_left, .top = d.crop_top, .right = d.crop_right, .bottom = d.crop_bottom};
   return s;
 }
 
@@ -201,7 +210,13 @@ std::expected<void, SettingsError> save_preset(const std::filesystem::path& dir,
   if (error) {
     return fail(SettingsErrorCode::Io, "cannot create " + utf8(dir));
   }
-  return save(*file, settings);
+  // A preset is a look for any photo: the turns, straightening and crop of
+  // the photo it was made on are not stored.
+  pipeline::DevelopSettings look = settings;
+  look.quarter_turns = 0;
+  look.straighten_degrees = 0.0;
+  look.crop = {};
+  return save(*file, look);
 }
 
 std::expected<void, SettingsError> remove_preset(const std::filesystem::path& dir, std::string_view name) {
