@@ -659,7 +659,26 @@ void draw_controls(App& app) {
   slider_row("Sharpen", s, &SliderState::sharpen, 0.0F, 100.0F, "%.0f");
   slider_row("Sharpen radius (px)", s, &SliderState::sharpen_radius, sharpen_radius_min, sharpen_radius_max, "%.1f");
   if (ImGui::Button("Reset")) {
-    s = SliderState{};
+    s = with_look(s, SliderState{});
+  }
+  ImGui::SetItemTooltip("Resets Develop and Detail; the crop and rotation stay");
+
+  ImGui::SeparatorText("Crop & rotate");
+  // A 90-degree turn turns the crop with the photo, so it keeps the same part.
+  if (ImGui::Button("Rotate left")) {
+    s.quarter_turns = (s.quarter_turns + 3) % 4;
+    s.crop = turn_crop(s.crop, -1);
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Rotate right")) {
+    s.quarter_turns = (s.quarter_turns + 1) % 4;
+    s.crop = turn_crop(s.crop, 1);
+  }
+  slider_row("Straighten (deg)", s, &SliderState::straighten, -straighten_limit, straighten_limit, "%.1f");
+  if (ImGui::Button("Reset crop & rotation")) {
+    s.quarter_turns = 0;
+    s.straighten = 0.0F;
+    s.crop = {};
   }
   ImGui::EndDisabled();
 
