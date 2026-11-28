@@ -255,6 +255,28 @@ void redo(App& app) {
   }
 }
 
+/// The settings go to the system clipboard as the preset JSON, so they can be
+/// pasted on another photo, in another RawDev window or sent as text.
+void copy_settings(App& app) {
+  ImGui::SetClipboardText(settings::to_json(to_settings(app.sliders)).c_str());
+  app.settings_message = "Settings copied";
+}
+
+/// Sets the sliders from settings JSON in the clipboard (one undo step).
+void paste_settings(App& app) {
+  const char* text = ImGui::GetClipboardText();
+  if (text == nullptr || *text == '\0') {
+    app.settings_message = "The clipboard is empty";
+    return;
+  }
+  if (auto pasted = settings::from_json(text)) {
+    app.sliders = from_settings(*pasted);
+    app.settings_message = "Settings pasted";
+  } else {
+    app.settings_message = "No RawDev settings in the clipboard: " + pasted.error().message;
+  }
+}
+
 void upload_texture(App& app, const pipeline::RgbImage& image) {
   const std::size_t w = image.width();
   const std::size_t h = image.height();
@@ -736,6 +758,13 @@ int run_gui(const std::string& initial_file) {
           if (ImGui::MenuItem("Redo", "Ctrl+Y", false, app.history.can_redo())) {
             redo(app);
           }
+          ImGui::Separator();
+          if (ImGui::MenuItem("Copy settings", "Ctrl+Shift+C", false, app.raw != nullptr)) {
+            copy_settings(app);
+          }
+          if (ImGui::MenuItem("Paste settings", "Ctrl+Shift+V", false, app.raw != nullptr)) {
+            paste_settings(app);
+          }
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Help")) {
@@ -759,6 +788,12 @@ int run_gui(const std::string& initial_file) {
         }
         if (ImGui::IsKeyPressed(ImGuiKey_J, false)) {
           set_show_clipping(app, !app.show_clipping);
+        }
+        if (app.raw != nullptr && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_C)) {
+          copy_settings(app);
+        }
+        if (app.raw != nullptr && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_V)) {
+          paste_settings(app);
         }
       }
       draw_help(app);
