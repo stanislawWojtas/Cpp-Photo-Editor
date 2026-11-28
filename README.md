@@ -29,7 +29,8 @@ kafelkach. Program ma okno z podglądem na żywo (Dear ImGui) i tryb wsadowy w w
 
 Potrzebne: CMake ≥ 3.28, Ninja ≥ 1.11, vcpkg i kompilator C++23 z modułami: MSVC 2022 (17.10+), GCC 14, Clang 19 albo
 LLVM z Homebrew na macOS. Wszystkie biblioteki (LibRaw, libjpeg-turbo, libpng, libtiff, Boost.Signals2,
-Boost.Program_options, nlohmann/json, GLFW, Dear ImGui, GoogleTest, Google Benchmark, kokkos/mdspan) instaluje vcpkg
+Boost.Program_options, nlohmann/json, GLFW, Dear ImGui, portable-file-dialogs, GoogleTest, Google Benchmark,
+kokkos/mdspan) instaluje vcpkg
 z pliku `vcpkg.json`; pierwsza konfiguracja trwa przez to kilkanaście minut.
 
 ### 1. vcpkg (jednorazowo)
@@ -76,6 +77,9 @@ cmake --workflow --preset linux-gcc-release
 ./build/linux-gcc-release/src/rawdev
 ```
 
+Okno wyboru pliku (*Browse...*) korzysta na Linuksie z programu `zenity` albo `kdialog` (`sudo apt install zenity`).
+Bez nich ścieżkę wpisuje się ręcznie albo przeciąga plik na okno.
+
 Clang: `sudo apt install clang-19 clang-tools-19` i preset `linux-clang-release` (Clang 18 nie wystarcza, zobacz
 [OGRANICZENIA.md](docs/OGRANICZENIA.md) #9). Build z AddressSanitizer i UBSan: `cmake --workflow --preset
 linux-clang-asan`.
@@ -106,8 +110,9 @@ rawdev                      # samo okno
 rawdev --gui zdjecie.cr3    # okno od razu z tym zdjęciem
 ```
 
-* **Otwieranie**: ścieżka w polu *RAW file* i *Open* (Enter) albo przeciągnięcie pliku na okno. Błąd wczytywania
-  pojawia się na czerwono.
+* **Otwieranie**: *Browse...*, **File → Open...** albo Ctrl+O otwiera systemowe okno wyboru pliku (startuje w folderze
+  otwartego zdjęcia i pokazuje pliki RAW). Można też wpisać ścieżkę w polu *RAW file* i nacisnąć *Open* (Enter) albo
+  przeciągnąć plik na okno. Błąd wczytywania pojawia się na czerwono.
 * **Develop**: ekspozycja (EV) z przyciskiem *Auto* (z histogramu), balans bieli (*As shot* albo temperatura
   i odcień), kontrast, odzyskiwanie świateł, cienie, światła, nasycenie. **Detail**: odszumianie, wyostrzanie
   (siła, promień).

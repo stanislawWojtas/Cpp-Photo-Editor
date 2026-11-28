@@ -359,7 +359,9 @@ void draw_help(App& app) {
   if (ImGui::Begin("Help", &app.show_help)) {
     ImGui::TextWrapped("RawDev develops RAW photos (CR2, CR3, NEF, ARW, RW2, ORF, DNG incl. Apple ProRAW).");
     ImGui::Separator();
-    ImGui::TextWrapped("Open: type the path of a RAW file and press Open, or drop the file on the window.");
+    ImGui::TextWrapped(
+        "Open: Browse..., File > Open or Ctrl+O shows the system file window; you can also type the path "
+        "of a RAW file and press Open, or drop the file on the window.");
     ImGui::BulletText("Exposure: brightness in stops (EV); +1 doubles the light.");
     ImGui::BulletText("White balance: 'As shot' uses the camera setting; otherwise Temperature (K) sets");
     ImGui::TextWrapped("    the light colour (lower = warmer light corrected, image gets bluer) and Tint");
