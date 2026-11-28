@@ -443,6 +443,13 @@ void draw_help(App& app) {
         "Presets: choose one from the list to apply it (Ctrl+Z undoes it), type a name and press Save to "
         "store the current sliders, Delete removes the chosen one. Edit > Copy/Paste settings "
         "(Ctrl+Shift+C / Ctrl+Shift+V) moves the settings to another photo through the clipboard.");
+    ImGui::TextWrapped(
+        "Crop & rotate: Rotate left/right turns by 90 degrees, Straighten by up to 45. Crop... shows the whole "
+        "photo with a frame: drag its corners, edges or inside; Ratio keeps a shape; Enter applies, Esc cancels. "
+        "The crop and rotation stay with the photo, not in presets or pasted settings.");
+    ImGui::TextWrapped(
+        "Zoom: mouse wheel at the pointer (up to 400 %%), drag to move, double-click or Ctrl+0 / Ctrl+1 for Fit / "
+        "100 %%. Past the preview's size the photo is rendered at full resolution.");
     ImGui::Separator();
     ImGui::TextWrapped(
         "The preview is a reduced copy rendered on all CPU cores; the time of the last render "

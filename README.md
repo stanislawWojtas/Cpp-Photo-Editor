@@ -16,7 +16,8 @@ kafelkach. Program ma okno z podglądem na żywo (Dear ImGui) i tryb wsadowy w w
 * Potok napisany ręcznie: czerń, usuwanie gorących pikseli, demozaikowanie bilinearne, balans bieli (z aparatu,
   temperatura/odcień, ręczny), macierz koloru kamera → XYZ → Rec.2020 → sRGB, odzyskiwanie przepalonych świateł,
   ekspozycja, kontrast, cienie/światła (monotoniczny spline), nasycenie, filtr bilateralny, unsharp mask, gamma sRGB
-  z tablicy liczonej w czasie kompilacji, orientacja z aparatu.
+  z tablicy liczonej w czasie kompilacji, orientacja z aparatu, obrót o 90°, prostowanie o dowolny kąt (interpolacja
+  dwuliniowa, bez pustych rogów) i kadrowanie.
 * Zgodność z wzorcem: wynik bez dodatkowych korekt różni się od `dcraw_process` z LibRaw o 70–84 dB PSNR.
 * Silnik: kafelki 256×256 na puli wątków, anulowanie przestarzałego renderu, pamięć podręczna etapów (Boost.Signals2),
   pomiar czasu etapów.
@@ -125,6 +126,13 @@ rawdev --gui zdjecie.cr3    # okno od razu z tym zdjęciem
   Presety to pliki JSON w `~/Library/Application Support/RawDev/presets` (macOS), `%APPDATA%\RawDev\presets`
   (Windows) albo `~/.config/rawdev/presets` (Linux). W *Preset file* można wczytać lub zapisać preset pod dowolną
   ścieżką, np. dla wiersza poleceń.
+* **Crop & rotate**: *Rotate left/right* obraca o 90° (kadr obraca się razem ze zdjęciem), *Straighten* prostuje
+  o ±45°. *Crop...* pokazuje całe zdjęcie z ramką kadru: przeciąga się rogi, krawędzie albo środek, *Ratio* trzyma
+  proporcje (1:1, 4:3, 3:2, 16:9, pionowe, oryginalne), Enter zatwierdza, Esc cofa. Kadr i obrót zapisują się
+  w ustawieniach zdjęcia (tryb wsadowy też je stosuje), ale nie w presetach ani przy *Paste settings*.
+* **Zoom**: kółko myszy przybliża w miejscu kursora (do 400%), przeciąganie przesuwa zdjęcie, podwójne kliknięcie
+  przełącza *Fit* / *100%* (Ctrl+0 / Ctrl+1). Powyżej rozdzielczości podglądu w tle liczy się całe zdjęcie w pełnej
+  rozdzielczości, więc przy 100% widać prawdziwe piksele.
 * **Export**: ścieżka `.jpg`, `.png` lub `.tif`, plik w pełnej rozdzielczości liczony w tle.
 * **Edit → Undo/Redo** (Ctrl+Z / Ctrl+Y), **Edit → Copy/Paste settings** (Ctrl+Shift+C / Ctrl+Shift+V: ustawienia
   przez schowek, np. na następne zdjęcie) i **Help**.
@@ -159,14 +167,17 @@ flowchart LR
   E --> F["jedno przejście punktowe:<br/>balans bieli, odzyskiwanie świateł,<br/>ekspozycja, macierz → Rec.2020,<br/>kontrast, nasycenie, → sRGB, gamma, krzywa"]
   F --> G[odszumianie bilateralne]
   G --> H[unsharp mask]
-  H --> I[orientacja]
-  I --> J[podgląd / JPEG, PNG, TIFF]
+  H --> I["orientacja z aparatu<br/>+ obrót o 90°"]
+  I --> K[prostowanie]
+  K --> L[kadr]
+  L --> J[podgląd / JPEG, PNG, TIFF]
 ```
 
 Każdy etap to osobny typ spełniający koncept `PipelineStage`; etapy dzielone na kafelki spełniają `TileableStage`
-i czytają co najwyżej `radius` pikseli poza swoim kafelkiem, więc wynik z kafelkami jest bit w bit taki sam jak bez
-nich. Demozaikowanie nie zależy od żadnego suwaka, więc w oknie liczy się raz na plik; zmiana suwaka przelicza tylko
-etapy za nim (unieważnianie przez Boost.Signals2).
+i zapisują tylko swój kafelek wyniku (filtry czytają co najwyżej `radius` pikseli poza nim, etapy geometrii dowolne
+piksele niezmienianego wejścia), więc wynik z kafelkami jest bit w bit taki sam jak bez nich. Demozaikowanie nie
+zależy od żadnego suwaka, więc w oknie liczy się raz na plik; zmiana suwaka przelicza tylko etapy za nim
+(unieważnianie przez Boost.Signals2), a obrót, prostowanie i kadr tylko etapy geometrii na końcu.
 
 ```
 src/
