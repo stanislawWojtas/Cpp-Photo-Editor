@@ -139,9 +139,13 @@ struct ExportStatus {
 
 struct App {
   std::array<char, 1024> path{};
-  std::array<char, 1024> preset_path{};
-  std::filesystem::path raw_path;  // the open photo (its sidecar is raw_path + .rawdev.json)
-  SliderState committed;           // last state recorded in the history and the sidecar
+  std::array<char, 1024> preset_path{};  // a preset file anywhere (also for the command line)
+  std::filesystem::path preset_dir = settings::default_preset_dir();
+  std::vector<std::string> presets;  // names in preset_dir
+  std::string selected_preset;
+  std::array<char, 256> preset_name{};  // name for "Save" (UTF-8)
+  std::filesystem::path raw_path;       // the open photo (its sidecar is raw_path + .rawdev.json)
+  SliderState committed;                // last state recorded in the history and the sidecar
   History history;
   std::string settings_message;
   std::array<char, 1024> export_path{};
@@ -410,6 +414,127 @@ void slider_row(const char* label, SliderState& sliders, float SliderState::*mem
   ImGui::PopID();
 }
 
+// ---------------------------------------------------------------------------
+// Presets
+// ---------------------------------------------------------------------------
+
+void refresh_presets(App& app) {
+  app.presets = settings::list_presets(app.preset_dir);
+}
+
+/// Sets the sliders from preset `name`; the change is one undo step.
+void apply_preset(App& app, const std::string& name) {
+  const auto file = settings::preset_file(app.preset_dir, name);
+  if (!file) {
+    app.settings_message = file.error().message;
+    return;
+  }
+  if (auto loaded = settings::load(*file)) {
+    app.sliders = from_settings(*loaded);
+    app.settings_message = "Preset applied: " + name;
+  } else {
+    app.settings_message = loaded.error().message;
+  }
+}
+
+void save_current_as_preset(App& app) {
+  const std::string name{app.preset_name.data()};
+  if (const auto saved = settings::save_preset(app.preset_dir, name, to_settings(app.sliders)); !saved) {
+    app.settings_message = saved.error().message;
+    return;
+  }
+  app.settings_message = "Preset saved: " + name;
+  app.selected_preset = name;
+  app.preset_name.fill('\0');
+  refresh_presets(app);
+}
+
+/// Room for a button with this label to the right of a full-width item.
+[[nodiscard]] float button_room(const char* label) {
+  const ImGuiStyle& style = ImGui::GetStyle();
+  return ImGui::CalcTextSize(label).x + (style.FramePadding.x * 2.0F) + style.ItemSpacing.x;
+}
+
+void draw_presets(App& app) {
+  ImGui::SeparatorText("Presets");
+  ImGui::BeginDisabled(app.raw == nullptr);
+  if (app.preset_dir.empty()) {
+    ImGui::TextDisabled("No folder for presets (HOME / APPDATA not set)");
+  } else {
+    // Choosing a preset applies it at once; Ctrl+Z goes back.
+    ImGui::SetNextItemWidth(-button_room("Delete"));
+    if (ImGui::BeginCombo("##presets", app.selected_preset.empty() ? "Choose a preset" : app.selected_preset.c_str())) {
+      if (app.presets.empty()) {
+        ImGui::TextDisabled("No presets yet: save one below");
+      }
+      for (const std::string& name : app.presets) {
+        if (ImGui::Selectable(name.c_str(), name == app.selected_preset)) {
+          app.selected_preset = name;
+          apply_preset(app, name);
+        }
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(app.selected_preset.empty());
+    if (ImGui::Button("Delete")) {
+      ImGui::OpenPopup("Delete preset?");
+    }
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopupModal("Delete preset?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      ImGui::Text("Delete the preset '%s'?", app.selected_preset.c_str());
+      if (ImGui::Button("Delete")) {
+        const auto removed = settings::remove_preset(app.preset_dir, app.selected_preset);
+        app.settings_message = removed ? "Preset deleted: " + app.selected_preset : removed.error().message;
+        app.selected_preset.clear();
+        refresh_presets(app);
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Cancel")) {
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::EndPopup();
+    }
+
+    ImGui::SetNextItemWidth(-button_room("Save"));
+    const bool enter = ImGui::InputTextWithHint("##preset_name", "New preset name", app.preset_name.data(),
+                                                app.preset_name.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    if (ImGui::Button("Save") || enter) {
+      save_current_as_preset(app);
+    }
+    ImGui::SetItemTooltip("Saves the current sliders in %s (a preset of the same name is replaced)",
+                          utf8(app.preset_dir).c_str());
+  }
+
+  // Any JSON file, e.g. a preset shared with someone or used on the command line.
+  if (ImGui::TreeNode("Preset file")) {
+    ImGui::SetNextItemWidth(-1.0F);
+    ImGui::InputText("##preset", app.preset_path.data(), app.preset_path.size());
+    if (ImGui::Button("Load from file")) {
+      const std::filesystem::path preset{std::u8string{reinterpret_cast<const char8_t*>(app.preset_path.data())}};
+      if (auto loaded = settings::load(preset)) {
+        app.sliders = from_settings(*loaded);
+        app.settings_message = "Preset loaded";
+      } else {
+        app.settings_message = loaded.error().message;
+      }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save to file")) {
+      const std::filesystem::path preset{std::u8string{reinterpret_cast<const char8_t*>(app.preset_path.data())}};
+      const auto saved = settings::save(preset, to_settings(app.sliders));
+      app.settings_message = saved ? "Preset saved" : saved.error().message;
+    }
+    ImGui::TreePop();
+  }
+  ImGui::EndDisabled();
+  if (!app.settings_message.empty()) {
+    ImGui::TextWrapped("%s", app.settings_message.c_str());
+  }
+}
+
 void draw_controls(App& app) {
   ImGui::BeginChild("controls", ImVec2(panel_width(), 0), ImGuiChildFlags_Borders);
   // Sliders leave room for their labels and the Auto button.
@@ -476,29 +601,7 @@ void draw_controls(App& app) {
   }
   draw_histogram(app);
 
-  ImGui::SeparatorText("Preset");
-  ImGui::SetNextItemWidth(-1.0F);
-  ImGui::InputText("##preset", app.preset_path.data(), app.preset_path.size());
-  ImGui::BeginDisabled(app.raw == nullptr);
-  if (ImGui::Button("Load preset")) {
-    const std::filesystem::path preset{std::u8string{reinterpret_cast<const char8_t*>(app.preset_path.data())}};
-    if (auto loaded = settings::load(preset)) {
-      app.sliders = from_settings(*loaded);
-      app.settings_message = "Preset loaded";
-    } else {
-      app.settings_message = loaded.error().message;
-    }
-  }
-  ImGui::SameLine();
-  if (ImGui::Button("Save preset")) {
-    const std::filesystem::path preset{std::u8string{reinterpret_cast<const char8_t*>(app.preset_path.data())}};
-    const auto saved = settings::save(preset, to_settings(app.sliders));
-    app.settings_message = saved ? "Preset saved" : saved.error().message;
-  }
-  ImGui::EndDisabled();
-  if (!app.settings_message.empty()) {
-    ImGui::TextWrapped("%s", app.settings_message.c_str());
-  }
+  draw_presets(app);
 
   ImGui::SeparatorText("Export");
   ImGui::SetNextItemWidth(-1.0F);
@@ -587,6 +690,7 @@ int run_gui(const std::string& initial_file) {
     App app;
     glfwSetWindowUserPointer(window, &app);
     glfwSetDropCallback(window, on_drop);
+    refresh_presets(app);
     if (!initial_file.empty()) {
       copy_to(app.path, initial_file);
       open_file(app);
