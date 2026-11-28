@@ -1,13 +1,17 @@
 // Settings <-> JSON files. The JSON text itself is produced and parsed in
 // settings_json.cpp, which imports no module.
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -134,6 +138,82 @@ Result load(const std::filesystem::path& file) {
     settings.error().message = utf8(file) + ": " + settings.error().message;
   }
   return settings;
+}
+
+// ---------------------------------------------------------------------------
+// Named presets
+// ---------------------------------------------------------------------------
+
+std::filesystem::path default_preset_dir() {
+#if defined(_WIN32)
+  // The wide variant: the ANSI one cannot hold every user name.
+  wchar_t* appdata = nullptr;
+  std::size_t length = 0;
+  if (_wdupenv_s(&appdata, &length, L"APPDATA") != 0 || appdata == nullptr) {
+    return {};
+  }
+  const std::filesystem::path base{appdata};
+  std::free(appdata);
+  return base / "RawDev" / "presets";
+#elif defined(__APPLE__)
+  const char* home = std::getenv("HOME");  // NOLINT(concurrency-mt-unsafe): read-only
+  return home == nullptr ? std::filesystem::path{}
+                         : std::filesystem::path{home} / "Library" / "Application Support" / "RawDev" / "presets";
+#else
+  const char* config = std::getenv("XDG_CONFIG_HOME");  // NOLINT(concurrency-mt-unsafe): read-only
+  if (config != nullptr && *config != '\0') {
+    return std::filesystem::path{config} / "rawdev" / "presets";
+  }
+  const char* home = std::getenv("HOME");  // NOLINT(concurrency-mt-unsafe): read-only
+  return home == nullptr ? std::filesystem::path{} : std::filesystem::path{home} / ".config" / "rawdev" / "presets";
+#endif
+}
+
+std::vector<std::string> list_presets(const std::filesystem::path& dir) {
+  std::vector<std::string> names;
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator{dir, error}) {
+    if (entry.is_regular_file(error) && entry.path().extension() == ".json") {
+      names.push_back(utf8(entry.path().stem()));
+    }
+  }
+  std::ranges::sort(names);
+  return names;
+}
+
+std::expected<std::filesystem::path, SettingsError> preset_file(const std::filesystem::path& dir,
+                                                                std::string_view name) {
+  if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\:") != std::string_view::npos) {
+    return fail(SettingsErrorCode::InvalidValue, "invalid preset name: '" + std::string{name} + "'");
+  }
+  const std::u8string text(name.begin(), name.end());
+  return dir / std::filesystem::path{text + u8".json"};
+}
+
+std::expected<void, SettingsError> save_preset(const std::filesystem::path& dir, std::string_view name,
+                                               const pipeline::DevelopSettings& settings) {
+  const auto file = preset_file(dir, name);
+  if (!file) {
+    return std::unexpected<SettingsError>(file.error());
+  }
+  std::error_code error;
+  std::filesystem::create_directories(dir, error);
+  if (error) {
+    return fail(SettingsErrorCode::Io, "cannot create " + utf8(dir));
+  }
+  return save(*file, settings);
+}
+
+std::expected<void, SettingsError> remove_preset(const std::filesystem::path& dir, std::string_view name) {
+  const auto file = preset_file(dir, name);
+  if (!file) {
+    return std::unexpected<SettingsError>(file.error());
+  }
+  std::error_code error;
+  if (!std::filesystem::remove(*file, error)) {
+    return fail(SettingsErrorCode::Io, "cannot delete " + utf8(*file));
+  }
+  return {};
 }
 
 }  // namespace rawdev::settings

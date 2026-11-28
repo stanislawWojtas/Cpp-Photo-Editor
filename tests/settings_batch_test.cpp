@@ -82,6 +82,42 @@ TEST(SettingsFile, RoundTripsThroughJsonAndRejectsBadFiles) {
   fs::remove_all(dir);
 }
 
+TEST(Presets, SavesListsLoadsAndRemovesNamedPresets) {
+  namespace st = rawdev::settings;
+  const fs::path root = fresh_dir("rawdev_presets_test");
+  const fs::path dir = root / "presets";  // created by the first save
+  EXPECT_TRUE(st::list_presets(dir).empty());
+
+  // Names are UTF-8 and may contain spaces and Polish letters.
+  const std::string warm = "Ciepły wieczór";
+  ASSERT_TRUE(st::save_preset(dir, warm, {.exposure_ev = 0.5}).has_value());
+  ASSERT_TRUE(st::save_preset(dir, "B&W", {.saturation = 0.0}).has_value());
+  std::ofstream{dir / "notes.txt"} << "not a preset";
+  EXPECT_EQ(st::list_presets(dir), (std::vector<std::string>{"B&W", warm}));
+
+  const auto file = st::preset_file(dir, warm);
+  ASSERT_TRUE(file.has_value());
+  const auto loaded = st::load(*file);
+  ASSERT_TRUE(loaded.has_value()) << loaded.error().message;
+  EXPECT_DOUBLE_EQ(loaded->exposure_ev, 0.5);
+
+  // Saving under an existing name replaces the preset.
+  ASSERT_TRUE(st::save_preset(dir, warm, {.exposure_ev = 1.0}).has_value());
+  EXPECT_DOUBLE_EQ(st::load(*file)->exposure_ev, 1.0);
+
+  ASSERT_TRUE(st::remove_preset(dir, "B&W").has_value());
+  EXPECT_EQ(st::list_presets(dir), (std::vector<std::string>{warm}));
+  EXPECT_EQ(st::remove_preset(dir, "B&W").error().code, st::SettingsErrorCode::Io);
+
+  // A name must not leave the folder.
+  for (const std::string_view bad : {"", ".", "..", "../outside", "a/b", "a\\b", "C:x"}) {
+    EXPECT_EQ(st::preset_file(dir, bad).error().code, st::SettingsErrorCode::InvalidValue) << bad;
+    EXPECT_FALSE(st::save_preset(dir, bad, {}).has_value()) << bad;
+  }
+  EXPECT_FALSE(fs::exists(root / "outside.json"));
+  fs::remove_all(root);
+}
+
 TEST(Batch, SkipsABrokenFileAndExportsTheOthers) {
   const auto sample = rawdev::test::sample("panasonic_dmc-lx7.rw2");
   RAWDEV_REQUIRE_SAMPLE(sample);
