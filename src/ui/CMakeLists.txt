@@ -27,3 +27,9 @@ target_compile_features(rawdev_gui PUBLIC cxx_std_23)
 target_link_libraries(
   rawdev_gui
   PRIVATE rawdev::ui rawdev::engine rawdev::settings imgui::imgui glfw OpenGL::GL rawdev::options)
+
+# macOS marks the OpenGL API as deprecated (warnings become errors with
+# RAWDEV_WARNINGS_AS_ERRORS); it still works, see docs/OGRANICZENIA.md #17.
+if(APPLE)
+  target_compile_definitions(rawdev_gui PRIVATE GL_SILENCE_DEPRECATION)
+endif()

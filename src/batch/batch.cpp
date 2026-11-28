@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -58,6 +59,23 @@ namespace {
       return ".tif";
   }
   return ".jpg";
+}
+
+/// <out>/<stem>.<ext>, or <stem>_2.<ext>, <stem>_3.<ext>... when an earlier
+/// input of the batch already produced that name.
+[[nodiscard]] fs::path output_name(const BatchJob& job, const fs::path& input, std::set<std::string>& used) {
+  const std::string stem = utf8(input.stem());
+  const std::string extension{extension_of(job.export_options.format)};
+  std::string name = stem + extension;
+  for (int n = 2;; ++n) {
+    std::string key = name;
+    std::ranges::transform(key, key.begin(), lower);
+    if (used.insert(key).second) {
+      break;
+    }
+    name = stem + "_" + std::to_string(n) + extension;
+  }
+  return job.out_dir / from_utf8(name);
 }
 
 }  // namespace
@@ -159,6 +177,9 @@ BatchReport run_batch(const BatchJob& job, const std::function<void(std::string_
     pending.reset();
   };
 
+  // Output names already given out in this batch (lower case), so that
+  // a/photo.cr3 and b/photo.cr3 become photo.jpg and photo_2.jpg.
+  std::set<std::string> used_names;
   std::error_code ec;
   if (!job.single_output) {
     fs::create_directories(job.out_dir, ec);
@@ -194,10 +215,7 @@ BatchReport run_batch(const BatchJob& job, const std::function<void(std::string_
       continue;
     }
 
-    fs::path target = job.single_output ? *job.single_output : job.out_dir / file.stem();
-    if (!job.single_output) {
-      target += fs::path{std::string{extension_of(job.export_options.format)}};
-    }
+    fs::path target = job.single_output ? *job.single_output : output_name(job, file, used_names);
 
     finish_pending();  // at most one export in flight
     pending.emplace();

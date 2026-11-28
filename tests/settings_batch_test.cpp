@@ -108,6 +108,25 @@ TEST(Batch, SkipsABrokenFileAndExportsTheOthers) {
   fs::remove_all(dir);
 }
 
+TEST(Batch, SameNameFromTwoFoldersDoesNotOverwrite) {
+  const auto sample = rawdev::test::sample("panasonic_dmc-lx7.rw2");
+  RAWDEV_REQUIRE_SAMPLE(sample);
+  const fs::path dir = fresh_dir("rawdev_batch_names_test");
+  fs::create_directories(dir / "a");
+  fs::create_directories(dir / "b");
+  fs::copy_file(sample, dir / "a" / "photo.rw2");
+  fs::copy_file(sample, dir / "b" / "photo.rw2");
+
+  rawdev::batch::BatchJob job;
+  job.files = {dir / "a" / "photo.rw2", dir / "b" / "photo.rw2"};
+  job.out_dir = dir / "out";
+  const auto report = rawdev::batch::run_batch(job, [](std::string_view) {});
+  EXPECT_EQ(report.succeeded, 2U);
+  EXPECT_TRUE(fs::exists(dir / "out" / "photo.jpg"));
+  EXPECT_TRUE(fs::exists(dir / "out" / "photo_2.jpg"));
+  fs::remove_all(dir);
+}
+
 TEST(Batch, FindsFilesWithPolishCharacters) {
   const fs::path dir = fresh_dir("rawdev_polish_test");
   const fs::path photo = dir / fs::path{u8"zdjęcie_źródłowe.dng"};

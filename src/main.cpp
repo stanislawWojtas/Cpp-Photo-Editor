@@ -135,7 +135,7 @@ int run(const std::vector<std::string>& args) {
     case rawdev::cli::Mode::Gui:
       break;
   }
-  return rawdev::ui::run_gui();
+  return rawdev::ui::run_gui(options->inputs.empty() ? std::string{} : options->inputs.front());
 }
 
 int print_build_info() {
