@@ -175,4 +175,47 @@ TEST(DevelopSession, RenderOnAJthreadStopsWhenRequested) {
   EXPECT_TRUE(was_cancelled.load());
 }
 
+// ---------------------------------------------------------------------------
+// Geometry
+// ---------------------------------------------------------------------------
+
+const pl::DevelopSettings turned_straightened_cropped{
+    .quarter_turns = 3, .straighten_degrees = -6.5, .crop = {.left = 0.1, .top = 0.2, .right = 0.85, .bottom = 0.9}};
+
+TEST(TiledRender, GeometryMatchesTheUntiledPipelineBitForBit) {
+  const auto raw = synthetic_raw(211, 97, rawdev::io::Orientation::Rotate90CW);
+  const auto untiled = pl::develop(raw, turned_straightened_cropped);
+  ASSERT_TRUE(untiled.has_value()) << untiled.error().message;
+  en::ThreadPool pool{4};
+  const auto tiled = en::develop_tiled(raw, turned_straightened_cropped, pool, {.tile_size = 16});
+  ASSERT_TRUE(tiled.has_value()) << tiled.error().message;
+  expect_identical(*tiled, *untiled);
+}
+
+TEST(DevelopSession, GeometryAloneDoesNotRedoTheDevelopedPixels) {
+  en::DevelopSession session{synthetic_raw(211, 97, rawdev::io::Orientation::Normal), 2};
+  ASSERT_TRUE(session.render().has_value());
+  const auto before = session.statistics();
+
+  session.set_settings(turned_straightened_cropped);
+  const auto shaped = session.render();
+  ASSERT_TRUE(shaped.has_value()) << shaped.error().message;
+  const auto after = session.statistics();
+  EXPECT_EQ(after.point_runs, before.point_runs);  // exposure, colour and filters kept
+  EXPECT_EQ(after.orientation_runs, before.orientation_runs + 1);
+
+  // The result equals a full develop with the same settings.
+  const auto expected =
+      pl::develop(synthetic_raw(211, 97, rawdev::io::Orientation::Normal), turned_straightened_cropped);
+  ASSERT_TRUE(expected.has_value());
+  expect_identical(**shaped, *expected);
+
+  // A change of the look still redoes the point stage.
+  auto brighter = turned_straightened_cropped;
+  brighter.exposure_ev = 1.0;
+  session.set_settings(brighter);
+  ASSERT_TRUE(session.render().has_value());
+  EXPECT_EQ(session.statistics().point_runs, after.point_runs + 1);
+}
+
 }  // namespace
