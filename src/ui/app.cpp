@@ -364,8 +364,13 @@ void draw_histogram(const App& app) {
 
 /// A slider with a text field next to it for typing an exact value, then the
 /// label. Both edit the same value; a typed value is clamped to the range
-/// once the field loses focus.
-void slider_row(const char* label, float& value, float min, float max, const char* format) {
+/// once the field loses focus. Double-clicking the label restores the
+/// default (the slider itself cannot do it: while the mouse button is down
+/// it keeps setting the value under the cursor).
+void slider_row(const char* label, SliderState& sliders, float SliderState::*member, float min, float max,
+                const char* format) {
+  float& value = sliders.*member;
+  const float default_value = SliderState{}.*member;
   const ImGuiStyle& style = ImGui::GetStyle();
   const float input_width = ImGui::GetFontSize() * 4.0F;
   ImGui::PushID(label);
@@ -383,6 +388,12 @@ void slider_row(const char* label, float& value, float min, float max, const cha
   }
   ImGui::SameLine(0.0F, style.ItemInnerSpacing.x);
   ImGui::TextUnformatted(label);
+  if (ImGui::IsItemHovered()) {
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      value = default_value;
+    }
+    ImGui::SetTooltip("Double-click to reset to %g", static_cast<double>(default_value));
+  }
   ImGui::PopID();
 }
 
@@ -409,7 +420,7 @@ void draw_controls(App& app) {
 
   ImGui::SeparatorText("Develop");
   auto& s = app.sliders;
-  slider_row("Exposure (EV)", s.exposure_ev, exposure_min, exposure_max, "%.2f");
+  slider_row("Exposure (EV)", s, &SliderState::exposure_ev, exposure_min, exposure_max, "%.2f");
   ImGui::SameLine();
   ImGui::BeginDisabled(app.last_preview == nullptr);
   if (ImGui::SmallButton("Auto")) {
@@ -419,19 +430,19 @@ void draw_controls(App& app) {
   ImGui::EndDisabled();
   ImGui::Checkbox("As shot white balance", &s.camera_white_balance);
   ImGui::BeginDisabled(s.camera_white_balance);
-  slider_row("Temperature (K)", s.temperature_k, temperature_min, temperature_max, "%.0f");
-  slider_row("Tint", s.tint, -tint_limit, tint_limit, "%.0f");
+  slider_row("Temperature (K)", s, &SliderState::temperature_k, temperature_min, temperature_max, "%.0f");
+  slider_row("Tint", s, &SliderState::tint, -tint_limit, tint_limit, "%.0f");
   ImGui::EndDisabled();
-  slider_row("Contrast", s.contrast, -contrast_limit, contrast_limit, "%.0f");
+  slider_row("Contrast", s, &SliderState::contrast, -contrast_limit, contrast_limit, "%.0f");
   ImGui::Checkbox("Highlight recovery", &s.highlight_recovery);
-  slider_row("Shadows", s.shadows, -tone_limit, tone_limit, "%.0f");
-  slider_row("Highlights", s.highlights, -tone_limit, tone_limit, "%.0f");
-  slider_row("Saturation", s.saturation, -tone_limit, tone_limit, "%.0f");
+  slider_row("Shadows", s, &SliderState::shadows, -tone_limit, tone_limit, "%.0f");
+  slider_row("Highlights", s, &SliderState::highlights, -tone_limit, tone_limit, "%.0f");
+  slider_row("Saturation", s, &SliderState::saturation, -tone_limit, tone_limit, "%.0f");
 
   ImGui::SeparatorText("Detail");
-  slider_row("Noise reduction", s.denoise, 0.0F, 100.0F, "%.0f");
-  slider_row("Sharpen", s.sharpen, 0.0F, 100.0F, "%.0f");
-  slider_row("Sharpen radius (px)", s.sharpen_radius, sharpen_radius_min, sharpen_radius_max, "%.1f");
+  slider_row("Noise reduction", s, &SliderState::denoise, 0.0F, 100.0F, "%.0f");
+  slider_row("Sharpen", s, &SliderState::sharpen, 0.0F, 100.0F, "%.0f");
+  slider_row("Sharpen radius (px)", s, &SliderState::sharpen_radius, sharpen_radius_min, sharpen_radius_max, "%.1f");
   if (ImGui::Button("Reset")) {
     s = SliderState{};
   }
