@@ -59,7 +59,7 @@ int print_raw_info(const std::filesystem::path& path) {
 }
 
 int develop(const rawdev::cli::Options& options) {
-  const auto raw = rawdev::io::load_raw(options.input);
+  const auto raw = rawdev::io::load_raw(std::filesystem::path{options.input});
   if (!raw) {
     std::cerr << "rawdev: " << raw.error().message << '\n';
     return EXIT_FAILURE;
@@ -69,11 +69,13 @@ int develop(const rawdev::cli::Options& options) {
     std::cerr << "rawdev: " << image.error().message << '\n';
     return EXIT_FAILURE;
   }
-  if (const auto written = rawdev::io::export_image(*image, options.output, options.export_options); !written) {
+  if (const auto written =
+          rawdev::io::export_image(*image, std::filesystem::path{options.output}, options.export_options);
+      !written) {
     std::cerr << "rawdev: " << written.error().message << '\n';
     return EXIT_FAILURE;
   }
-  std::cout << "wrote " << options.output.string() << " (" << image->width() << " x " << image->height() << ")\n";
+  std::cout << "wrote " << options.output << " (" << image->width() << " x " << image->height() << ")\n";
   return EXIT_SUCCESS;
 }
 
@@ -97,7 +99,7 @@ int run(std::span<char* const> argv) {
       std::cout << "rawdev " << rawdev::core::version() << '\n';
       return EXIT_SUCCESS;
     case rawdev::cli::Mode::Info:
-      return print_raw_info(options->input);
+      return print_raw_info(std::filesystem::path{options->input});
     case rawdev::cli::Mode::Develop:
       return develop(*options);
     case rawdev::cli::Mode::BuildInfo:

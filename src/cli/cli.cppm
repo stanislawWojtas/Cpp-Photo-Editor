@@ -5,14 +5,15 @@
 //   rawdev FILE -o OUT [options]    develop FILE and export OUT (.jpg, .png, .tif)
 //
 // The full batch CLI (Boost.Program_options) replaces this in a later stage.
-// Definitions live in cli.cpp, so the module interface stays small (GCC 14
-// failed to read a larger rawdev.cli module file, see OGRANICZENIA.md).
+// Definitions live in cli.cpp and the interface does not include
+// <filesystem> (paths are plain strings): GCC 14 writes an unreadable module
+// file when an interface includes <filesystem> and also imports a module
+// that included it (see OGRANICZENIA.md #12).
 
 module;
 
 #include <cstdint>
 #include <expected>
-#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -29,8 +30,9 @@ enum class Mode : std::uint8_t { BuildInfo, Help, Version, Info, Develop };
 
 struct Options {
   Mode mode = Mode::BuildInfo;
-  std::filesystem::path input;
-  std::filesystem::path output;
+  /// Paths as given on the command line.
+  std::string input;
+  std::string output;
   io::ExportOptions export_options;
   pipeline::WhiteBalanceSetting white_balance = pipeline::AsShotWhiteBalance{};
 };

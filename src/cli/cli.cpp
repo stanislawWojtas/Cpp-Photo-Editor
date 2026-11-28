@@ -154,7 +154,7 @@ namespace {
       if (!path) {
         return fail("missing file after " + std::string{arg});
       }
-      options.output = std::filesystem::path{*path};
+      options.output = std::string{*path};
     } else if (arg == "-q" || arg == "--quality") {
       const auto text = value();
       const auto number = text ? parse_number(*text) : std::nullopt;
@@ -175,7 +175,7 @@ namespace {
     } else if (arg.starts_with('-') && arg.size() > 1) {
       return fail("unknown option '" + std::string{arg} + "' (see --help)");
     } else if (options.input.empty()) {
-      options.input = std::filesystem::path{arg};
+      options.input = std::string{arg};
     } else {
       return fail("more than one input file given");
     }
@@ -185,9 +185,10 @@ namespace {
     if (options.input.empty()) {
       return fail("-o needs an input RAW file");
     }
-    const auto format = io::format_from_extension(options.output);
+    const std::filesystem::path output{options.output};
+    const auto format = io::format_from_extension(output);
     if (!format) {
-      return fail("unknown output format '" + options.output.extension().string() + "' (use .jpg, .png or .tif)");
+      return fail("unknown output format '" + output.extension().string() + "' (use .jpg, .png or .tif)");
     }
     options.export_options.format = *format;
     options.mode = Mode::Develop;
