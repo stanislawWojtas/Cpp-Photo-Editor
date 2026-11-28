@@ -1,7 +1,5 @@
 // Settings <-> JSON files. The JSON text itself is produced and parsed in
-// settings_json.cpp, which imports no module (docs/OGRANICZENIA.md #16).
-
-#include "rawdev/settings/settings_file.hpp"
+// settings_json.cpp, which imports no module.
 
 #include <cstdint>
 #include <expected>
@@ -15,6 +13,11 @@
 #include <variant>
 
 #include "rawdev/settings/settings_data.hpp"
+
+// Imports the pipeline module: after every other #include. (This file is not
+// called settings_file.cpp so that clang-format does not move this header to
+// the top as the "main" include, docs/OGRANICZENIA.md #16.)
+#include "rawdev/settings/settings_file.hpp"
 
 import rawdev.pipeline;
 

@@ -1,5 +1,5 @@
-// JSON form of the settings (nlohmann/json). This translation unit imports
-// no module (docs/OGRANICZENIA.md #16).
+// JSON form of the settings (nlohmann/json), in a translation unit that
+// imports no module.
 
 #include <expected>
 #include <string>

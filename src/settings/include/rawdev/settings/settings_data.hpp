@@ -1,9 +1,9 @@
 #pragma once
 
 // Plain mirror of pipeline::DevelopSettings and its JSON form. Kept free of
-// module imports: the JSON code (nlohmann/json) lives in a translation unit
-// that imports no module, because GCC 14 fails to compile nlohmann/json
-// together with imported modules (docs/OGRANICZENIA.md #16).
+// module imports, so the JSON code (nlohmann/json) compiles in a plain
+// translation unit without any module (simplest for GCC 14,
+// docs/OGRANICZENIA.md #15 and #16).
 
 #include <cstdint>
 #include <expected>
