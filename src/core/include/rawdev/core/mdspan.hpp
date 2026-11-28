@@ -4,12 +4,13 @@
 //
 // The build system defines RAWDEV_USE_KOKKOS_MDSPAN when the standard library
 // does not provide std::mdspan (see cmake/MdspanBackend.cmake). In that case
-// the kokkos/mdspan reference implementation is used instead. The rest of the
+// the kokkos/mdspan reference implementation is used instead (vcpkg port
+// "mdspan" 0.6.x, which places it in std::experimental). The rest of the
 // code only ever names rawdev::md::*, so switching back to the standard
 // library is a build-system change, not a code change.
 
 #if defined(RAWDEV_USE_KOKKOS_MDSPAN)
-#include <mdspan/mdspan.hpp>
+#include <experimental/mdspan>
 #else
 #include <mdspan>
 #endif
@@ -17,7 +18,7 @@
 namespace rawdev::md {
 
 #if defined(RAWDEV_USE_KOKKOS_MDSPAN)
-namespace impl = ::Kokkos;
+namespace impl = ::std::experimental;
 inline constexpr bool uses_std_mdspan = false;
 #else
 namespace impl = ::std;

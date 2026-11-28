@@ -20,7 +20,7 @@ jobs:
     name: Format check (clang-format)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install clang-format
         run: pipx install "clang-format==${CLANG_FORMAT_VERSION}"
       - name: Check formatting
@@ -57,7 +57,7 @@ jobs:
       VCPKG_DISABLE_METRICS: "1"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install CMake and Ninja
         uses: lukka/get-cmake@latest
@@ -115,7 +115,7 @@ jobs:
           probe mdspan_probe.cpp "std::mdspan"
 
       - name: Restore vcpkg binary cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/vcpkg-bincache
           key: vcpkg-${{ matrix.preset }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
@@ -160,7 +160,7 @@ jobs:
 
       - name: Upload test logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: logs-${{ matrix.preset }}
           path: |
