@@ -21,15 +21,16 @@ namespace rawdev::cli {
 
 /// Help text printed by --help.
 [[nodiscard]] std::string_view usage() noexcept {
-  return "Usage: rawdev [--help] [--version] [FILE [-o OUTPUT] [--quality N] [--wb MODE]]\n"
+  return "Usage: rawdev [--help] [--version] [--build-info] [FILE [-o OUTPUT] [--quality N] [--wb MODE]]\n"
          "\n"
-         "Without arguments prints build information. With FILE alone prints the RAW\n"
+         "Without arguments opens the window. With FILE alone prints the RAW\n"
          "metadata. With -o develops FILE and writes OUTPUT; the format follows the\n"
          "extension: .jpg/.jpeg (8-bit JPEG), .png (16-bit PNG), .tif/.tiff (16-bit TIFF).\n"
          "\n"
          "Options:\n"
          "  -h, --help         show this help and exit\n"
          "  -v, --version      show the version and exit\n"
+         "  --build-info       show build information (compilers, libraries) and exit\n"
          "  -o, --output FILE  develop the RAW file and export it to FILE\n"
          "  -q, --quality N    JPEG quality 1-100 (default 92)\n"
          "  --wb MODE          white balance: camera (default), daylight,\n"
@@ -143,6 +144,10 @@ namespace {
 
     if (arg == "-h" || arg == "--help") {
       options.mode = Mode::Help;
+      return std::expected<Options, std::string>{std::in_place, std::move(options)};
+    }
+    if (arg == "--build-info") {
+      options.mode = Mode::BuildInfo;
       return std::expected<Options, std::string>{std::in_place, std::move(options)};
     }
     if (arg == "-v" || arg == "--version") {

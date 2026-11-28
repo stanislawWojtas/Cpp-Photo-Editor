@@ -13,13 +13,15 @@ samodzielnie i przyspieszamy wielowątkowo. Interfejs powstanie w Dear ImGui, a 
 | 1 | Szkielet repozytorium, CMake + vcpkg, CI na Windows/Linux/macOS, prototyp modułów C++20, `std::mdspan` i `std::jthread` | gotowe |
 | 2 | `Image<T, N>`, wczytywanie RAW przez LibRaw z błędami w `std::expected`, metadane, Bayer vs ProRAW | gotowe |
 | 3 | Potok bazowy: czerń, balans bieli, demozaikowanie bilinearne, macierz koloru do Rec.2020, gamma sRGB, orientacja, eksport JPEG/PNG16/TIFF16, proste CLI | gotowe |
-| 4 | Silnik: kafelki liczone równolegle przez pulę wątków, anulowanie renderu, cache etapów (Boost.Signals2), profiler, benchmark wątków | w review |
-| 5+ | GUI, krzywe, filtry, AHD, pełne CLI | zaplanowane |
+| 4 | Silnik: kafelki liczone równolegle przez pulę wątków, anulowanie renderu, cache etapów (Boost.Signals2), profiler, benchmark wątków | gotowe |
+| 5 | Okno (GLFW + OpenGL 3.3 + Dear ImGui): podgląd na żywo, suwaki, histogram, eksport, pomoc | w review |
+| 6+ | krzywe, filtry, AHD, pełne CLI | zaplanowane |
 
 ## Użycie
 
 ```bash
-rawdev                                   # informacje o buildzie
+rawdev                                   # okno programu (GUI)
+rawdev --build-info                      # informacje o buildzie
 rawdev zdjecie.cr3                       # metadane pliku RAW
 rawdev zdjecie.cr3 -o wynik.jpg          # wywołanie i eksport do JPEG (jakość 92)
 rawdev zdjecie.nef -o wynik.tif          # TIFF 16 bit
@@ -31,6 +33,24 @@ Format wyjściowy wynika z rozszerzenia: `.jpg`/`.jpeg` (JPEG 8 bit), `.png` (PN
 kompresja deflate). Każdy plik ma osadzony profil ICC sRGB. Balans bieli (`--wb`): `camera` (domyślnie, z aparatu),
 `daylight`, mnożniki `R,G,B` (np. `2.1,1,1.6`) albo temperatura w kelwinach z opcjonalnym odcieniem (`5500K`,
 `5500K:+10`). Orientacja z aparatu jest zawsze stosowana.
+
+## Okno programu (etap 5)
+
+`rawdev` bez argumentów otwiera okno:
+
+* **Otwieranie**: ścieżka pliku RAW w polu po lewej i *Open* (albo Enter), lub przeciągnięcie pliku na okno. Błąd
+  wczytywania (brak pliku, nieobsługiwany aparat, uszkodzony plik) pojawia się na czerwono pod polem.
+* **Podgląd**: zmniejszona kopia (dane z matrycy łączone 2×2 i uśredniane do ok. 1600 px) liczona przez silnik na
+  osobnym wątku. Ruch suwaka przerywa trwający render i uruchamia nowy, więc okno się nie blokuje. Obok czas renderu
+  w ms i histogram RGB.
+* **Suwaki**: ekspozycja (EV), balans bieli (*As shot* z aparatu albo temperatura w K i odcień), kontrast (krzywa
+  potęgowa wokół szarości 18%), *Reset*.
+* **Eksport**: ścieżka z rozszerzeniem `.jpg`, `.png` lub `.tif`; plik w pełnej rozdzielczości liczony w tle.
+* **Help** (menu u góry): krótka pomoc. Teksty interfejsu są po angielsku, bo domyślna czcionka Dear ImGui nie ma
+  polskich znaków.
+
+Na Linuksie GLFW wymaga nagłówków X11/OpenGL: `sudo apt install libxinerama-dev libxcursor-dev xorg-dev
+libglu1-mesa-dev pkg-config`.
 
 ## Potok przetwarzania (etap 3)
 
@@ -62,7 +82,8 @@ Sony, Nikon, Canon, iPhone Bayer i ProRAW); próg w teście to 60 dB i średnia 
 | Linux | GCC 14 lub Clang 19 (z `clang-scan-deps-19`) | CMake ≥ 3.28, Ninja ≥ 1.11, vcpkg |
 | macOS | LLVM z Homebrew (nie Apple Clang) | CMake ≥ 3.28, Ninja, vcpkg |
 
-Zależności (LibRaw, libjpeg-turbo, libpng, libtiff, GoogleTest i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
+Zależności (LibRaw, libjpeg-turbo, libpng, libtiff, Boost.Signals2, GLFW, Dear ImGui, GoogleTest, Google Benchmark
+i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
 przypięte przez `builtin-baseline`). CLion ma wbudowane CMake i Ninja, więc w nim wystarczy kompilator i vcpkg.
 
 ### vcpkg (jednorazowo)
@@ -187,7 +208,7 @@ src/
   engine/    silnik: pula wątków, kafelki, anulowanie, cache etapów (Boost.Signals2), profiler
   io/        moduł rawdev.io: wczytywanie RAW (LibRaw), eksport JPEG/PNG16/TIFF16 z profilem ICC, później JSON
   pipeline/  moduł rawdev.pipeline: etapy potoku (czerń, balans bieli, demozaikowanie, kolor, gamma, orientacja)
-  ui/        Dear ImGui (kolejne etapy)
+  ui/        okno: GLFW + OpenGL 3.3 + Dear ImGui (app.cpp) i testowalna logika (moduł rawdev.ui)
   cli/       moduł rawdev.cli: prosty parser argumentów (pełne CLI w kolejnym etapie)
   main.cpp
 tests/       testy GoogleTest
