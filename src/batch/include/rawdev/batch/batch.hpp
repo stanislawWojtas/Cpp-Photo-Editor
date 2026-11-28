@@ -6,6 +6,7 @@
 // A plain header + .cpp library that imports the pipeline modules: include
 // it after every other #include (docs/OGRANICZENIA.md #15).
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -23,7 +24,12 @@ namespace rawdev::batch {
 /// Case-insensitive match of a file name against a pattern with * and ?.
 [[nodiscard]] bool matches_pattern(std::string_view name, std::string_view pattern);
 
-/// File extensions treated as RAW when a folder is given.
+/// File extensions treated as RAW (lower case): folders on the command line,
+/// the filter of the open dialog in the window.
+inline constexpr std::array<std::string_view, 12> raw_extensions{".dng", ".cr2", ".cr3", ".nef", ".nrw", ".arw",
+                                                                 ".rw2", ".orf", ".raf", ".pef", ".srw", ".raw"};
+
+/// Whether the extension (any case) is one of raw_extensions.
 [[nodiscard]] bool is_raw_extension(const std::filesystem::path& path);
 
 struct InputList {
