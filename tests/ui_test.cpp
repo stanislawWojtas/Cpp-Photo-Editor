@@ -46,3 +46,41 @@ TEST(SliderMapping, MapsSlidersToDevelopSettings) {
 }
 
 }  // namespace
+
+namespace {
+
+TEST(History, UndoAndRedoParameterGroups) {
+  using rawdev::ui::History;
+  SliderState state;
+  History history;
+
+  SliderState brighter = state;
+  brighter.exposure_ev = 1.0F;
+  history.record(state, brighter);
+  SliderState warmer = brighter;
+  warmer.camera_white_balance = false;
+  warmer.temperature_k = 3400.0F;
+  history.record(brighter, warmer);
+
+  SliderState current = warmer;
+  ASSERT_TRUE(history.undo(current));  // white balance back
+  EXPECT_TRUE(current == brighter);
+  ASSERT_TRUE(history.undo(current));  // exposure back
+  EXPECT_TRUE(current == state);
+  EXPECT_FALSE(history.undo(current));
+
+  ASSERT_TRUE(history.redo(current));
+  EXPECT_FLOAT_EQ(current.exposure_ev, 1.0F);
+  EXPECT_TRUE(current.camera_white_balance);
+
+  // A new change drops the redo branch.
+  SliderState contrast = current;
+  contrast.contrast = 40.0F;
+  history.record(current, contrast);
+  EXPECT_FALSE(history.can_redo());
+
+  // Loading settings maps back to the same sliders.
+  EXPECT_TRUE(rawdev::ui::from_settings(rawdev::ui::to_settings(warmer)) == warmer);
+}
+
+}  // namespace

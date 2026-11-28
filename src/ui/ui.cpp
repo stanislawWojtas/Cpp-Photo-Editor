@@ -9,6 +9,7 @@ module;
 #include <cstdint>
 #include <utility>
 #include <variant>
+#include <vector>
 
 module rawdev.ui;
 
@@ -38,6 +39,120 @@ pipeline::DevelopSettings to_settings(const SliderState& sliders) {
   settings.sharpen_amount = std::clamp(sliders.sharpen, 0.0F, 100.0F) / 50.0;
   settings.sharpen_radius = std::clamp(sliders.sharpen_radius, sharpen_radius_min, sharpen_radius_max);
   return settings;
+}
+
+SliderState from_settings(const pipeline::DevelopSettings& settings) {
+  SliderState s;
+  s.exposure_ev = static_cast<float>(settings.exposure_ev);
+  if (const auto* t = std::get_if<pipeline::TemperatureWhiteBalance>(&settings.white_balance)) {
+    s.camera_white_balance = false;
+    s.temperature_k = static_cast<float>(t->kelvin);
+    s.tint = static_cast<float>(t->tint);
+  }
+  s.contrast = static_cast<float>(std::log2(std::max(settings.contrast, 1e-6)) * 100.0);
+  s.highlight_recovery = settings.highlight_recovery;
+  s.shadows = static_cast<float>(settings.shadows * 100.0);
+  s.highlights = static_cast<float>(settings.highlights * 100.0);
+  s.saturation = static_cast<float>((settings.saturation - 1.0) * 100.0);
+  s.denoise = static_cast<float>(settings.denoise * 100.0);
+  s.sharpen = static_cast<float>(settings.sharpen_amount * 50.0);
+  s.sharpen_radius = static_cast<float>(settings.sharpen_radius);
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Undo / redo
+// ---------------------------------------------------------------------------
+
+namespace {
+
+[[nodiscard]] ExposureGroup exposure_of(const SliderState& s) {
+  return {.exposure_ev = s.exposure_ev};
+}
+[[nodiscard]] WhiteBalanceGroup white_balance_of(const SliderState& s) {
+  return {.camera_white_balance = s.camera_white_balance, .temperature_k = s.temperature_k, .tint = s.tint};
+}
+[[nodiscard]] ToneGroup tone_of(const SliderState& s) {
+  return {.contrast = s.contrast,
+          .highlight_recovery = s.highlight_recovery,
+          .shadows = s.shadows,
+          .highlights = s.highlights,
+          .saturation = s.saturation};
+}
+[[nodiscard]] DetailGroup detail_of(const SliderState& s) {
+  return {.denoise = s.denoise, .sharpen = s.sharpen, .sharpen_radius = s.sharpen_radius};
+}
+
+void apply(SliderState& s, const ExposureGroup& g) {
+  s.exposure_ev = g.exposure_ev;
+}
+void apply(SliderState& s, const WhiteBalanceGroup& g) {
+  s.camera_white_balance = g.camera_white_balance;
+  s.temperature_k = g.temperature_k;
+  s.tint = g.tint;
+}
+void apply(SliderState& s, const ToneGroup& g) {
+  s.contrast = g.contrast;
+  s.highlight_recovery = g.highlight_recovery;
+  s.shadows = g.shadows;
+  s.highlights = g.highlights;
+  s.saturation = g.saturation;
+}
+void apply(SliderState& s, const DetailGroup& g) {
+  s.denoise = g.denoise;
+  s.sharpen = g.sharpen;
+  s.sharpen_radius = g.sharpen_radius;
+}
+
+template <typename Group>
+void add_if_changed(std::vector<Edit>& step, const Group& before, const Group& after) {
+  if (!(before == after)) {
+    step.emplace_back(Change<Group>{.before = before, .after = after});
+  }
+}
+
+}  // namespace
+
+void History::record(const SliderState& before, const SliderState& after) {
+  std::vector<Edit> step;
+  add_if_changed(step, exposure_of(before), exposure_of(after));
+  add_if_changed(step, white_balance_of(before), white_balance_of(after));
+  add_if_changed(step, tone_of(before), tone_of(after));
+  add_if_changed(step, detail_of(before), detail_of(after));
+  if (step.empty()) {
+    return;
+  }
+  undo_.push_back(std::move(step));
+  redo_.clear();
+}
+
+bool History::undo(SliderState& state) {
+  if (undo_.empty()) {
+    return false;
+  }
+  for (const Edit& edit : undo_.back()) {
+    std::visit([&state](const auto& change) { apply(state, change.before); }, edit);
+  }
+  redo_.push_back(std::move(undo_.back()));
+  undo_.pop_back();
+  return true;
+}
+
+bool History::redo(SliderState& state) {
+  if (redo_.empty()) {
+    return false;
+  }
+  for (const Edit& edit : redo_.back()) {
+    std::visit([&state](const auto& change) { apply(state, change.after); }, edit);
+  }
+  undo_.push_back(std::move(redo_.back()));
+  redo_.pop_back();
+  return true;
+}
+
+void History::clear() noexcept {
+  undo_.clear();
+  redo_.clear();
 }
 
 namespace {

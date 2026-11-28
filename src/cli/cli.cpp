@@ -7,10 +7,13 @@ module;
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <boost/program_options.hpp>
 
 module rawdev.cli;
 
@@ -18,25 +21,6 @@ import rawdev.io;
 import rawdev.pipeline;
 
 namespace rawdev::cli {
-
-/// Help text printed by --help.
-[[nodiscard]] std::string_view usage() noexcept {
-  return "Usage: rawdev [--help] [--version] [--build-info] [FILE [-o OUTPUT] [--quality N] [--wb MODE]]\n"
-         "\n"
-         "Without arguments opens the window. With FILE alone prints the RAW\n"
-         "metadata. With -o develops FILE and writes OUTPUT; the format follows the\n"
-         "extension: .jpg/.jpeg (8-bit JPEG), .png (16-bit PNG), .tif/.tiff (16-bit TIFF).\n"
-         "\n"
-         "Options:\n"
-         "  -h, --help         show this help and exit\n"
-         "  -v, --version      show the version and exit\n"
-         "  --build-info       show build information (compilers, libraries) and exit\n"
-         "  -o, --output FILE  develop the RAW file and export it to FILE\n"
-         "  -q, --quality N    JPEG quality 1-100 (default 92)\n"
-         "  --wb MODE          white balance: camera (default), daylight,\n"
-         "                     R,G,B multipliers (e.g. 2.1,1,1.6) or\n"
-         "                     temperature in kelvin with optional tint (5500K, 5500K:+10)\n";
-}
 
 namespace {
 
@@ -129,78 +113,149 @@ namespace {
 }
 
 /// Parses argv without the program name.
-[[nodiscard]] std::expected<Options, std::string> parse_arguments(std::span<const std::string_view> args) {
+namespace {
+
+namespace po = boost::program_options;
+
+[[nodiscard]] po::options_description visible_options() {
+  po::options_description options{"Options"};
+  // clang-format off
+  options.add_options()
+      ("help,h", "show this help and exit")
+      ("version,v", "show the version and exit")
+      ("build-info", "show build information and exit")
+      ("info", po::value<std::string>(), "print the RAW metadata of a file and exit")
+      ("output,o", po::value<std::string>(), "output file (one input only); format from its extension")
+      ("out", po::value<std::string>(), "output folder for the developed files (default: current folder)")
+      ("format", po::value<std::string>(), "jpg (default), png or tif")
+      ("preset", po::value<std::string>(), "settings JSON applied to every input (otherwise the\nphoto's own .rawdev.json, if any)")
+      ("quality,q", po::value<int>(), "JPEG quality 1-100 (default 92)")
+      ("wb", po::value<std::string>(), "white balance: camera, daylight, R,G,B or 5500K[:tint]")
+      ("threads", po::value<int>(), "worker threads (default: all)");
+  // clang-format on
+  return options;
+}
+
+[[nodiscard]] std::unexpected<std::string> fail(std::string message) {
+  return std::unexpected<std::string>(std::move(message));
+}
+
+}  // namespace
+
+std::string usage() {
+  std::ostringstream text;
+  text << "Usage: rawdev [options] [INPUT...]\n"
+          "\n"
+          "Without arguments opens the window. INPUT can be RAW files, folders (all RAW\n"
+          "files inside) or patterns such as photos/*.dng; each is developed and saved as\n"
+          "<out>/<name>.<format>. Files that cannot be developed are skipped; the exit\n"
+          "code is 0 when all succeed, 2 when some fail, 1 when none succeed.\n"
+          "\n"
+          "Example: rawdev --preset look.json --out ./jpg ./photos/*.dng\n"
+          "\n"
+       << visible_options();
+  return text.str();
+}
+
+std::expected<Options, std::string> parse_arguments(std::span<const std::string> args) {
+  using Result = std::expected<Options, std::string>;
   Options options;
-  const auto fail = [](std::string message) { return std::unexpected<std::string>(std::move(message)); };
-
-  for (std::size_t i = 0; i < args.size(); ++i) {
-    const std::string_view arg = args[i];
-    const auto value = [&]() -> std::optional<std::string_view> {
-      if (i + 1 >= args.size()) {
-        return std::nullopt;
-      }
-      return args[++i];
-    };
-
-    if (arg == "-h" || arg == "--help") {
-      options.mode = Mode::Help;
-      return std::expected<Options, std::string>{std::in_place, std::move(options)};
-    }
-    if (arg == "--build-info") {
-      options.mode = Mode::BuildInfo;
-      return std::expected<Options, std::string>{std::in_place, std::move(options)};
-    }
-    if (arg == "-v" || arg == "--version") {
-      options.mode = Mode::Version;
-      return std::expected<Options, std::string>{std::in_place, std::move(options)};
-    }
-    if (arg == "-o" || arg == "--output") {
-      const auto path = value();
-      if (!path) {
-        return fail("missing file after " + std::string{arg});
-      }
-      options.output = std::string{*path};
-    } else if (arg == "-q" || arg == "--quality") {
-      const auto text = value();
-      const auto number = text ? parse_number(*text) : std::nullopt;
-      if (!number || *number < 1 || *number > 100 || *number != static_cast<int>(*number)) {
-        return fail("--quality needs a whole number between 1 and 100");
-      }
-      options.export_options.jpeg_quality = static_cast<int>(*number);
-    } else if (arg == "--wb") {
-      const auto text = value();
-      if (!text) {
-        return fail("missing value after --wb");
-      }
-      auto wb = parse_white_balance(*text);
-      if (!wb) {
-        return fail(wb.error());
-      }
-      options.white_balance = *wb;
-    } else if (arg.starts_with('-') && arg.size() > 1) {
-      return fail("unknown option '" + std::string{arg} + "' (see --help)");
-    } else if (options.input.empty()) {
-      options.input = std::string{arg};
-    } else {
-      return fail("more than one input file given");
-    }
+  if (args.empty()) {
+    return Result{std::in_place, std::move(options)};
   }
 
-  if (!options.output.empty()) {
-    if (options.input.empty()) {
-      return fail("-o needs an input RAW file");
+  auto all = visible_options();
+  all.add_options()("input", po::value<std::vector<std::string>>(), "input files");
+  po::positional_options_description positional;
+  positional.add("input", -1);
+  // count() instead of contains(): variables_map is exported from the Boost
+  // DLL on Windows and its C++20 contains() is not.
+  po::variables_map values;
+  try {
+    const std::vector<std::string> arguments(args.begin(), args.end());
+    po::store(po::command_line_parser(arguments).options(all).positional(positional).run(), values);
+    po::notify(values);
+  } catch (const po::error& error) {
+    return fail(std::string{error.what()} + " (see --help)");
+  }
+
+  if ((values.count("help") != 0)) {
+    options.mode = Mode::Help;
+    return Result{std::in_place, std::move(options)};
+  }
+  if ((values.count("version") != 0)) {
+    options.mode = Mode::Version;
+    return Result{std::in_place, std::move(options)};
+  }
+  if ((values.count("build-info") != 0)) {
+    options.mode = Mode::BuildInfo;
+    return Result{std::in_place, std::move(options)};
+  }
+  if ((values.count("info") != 0)) {
+    options.mode = Mode::Info;
+    options.inputs = {values["info"].as<std::string>()};
+    return Result{std::in_place, std::move(options)};
+  }
+
+  if ((values.count("input") != 0)) {
+    options.inputs = values["input"].as<std::vector<std::string>>();
+  }
+  if (options.inputs.empty()) {
+    return fail("no input files (see --help)");
+  }
+  options.mode = Mode::Batch;
+
+  if ((values.count("quality") != 0)) {
+    const int quality = values["quality"].as<int>();
+    if (quality < 1 || quality > 100) {
+      return fail("--quality must be between 1 and 100");
     }
-    const std::filesystem::path output{options.output};
+    options.export_options.jpeg_quality = quality;
+  }
+  if ((values.count("threads") != 0)) {
+    const int threads = values["threads"].as<int>();
+    if (threads < 1) {
+      return fail("--threads must be at least 1");
+    }
+    options.threads = static_cast<std::size_t>(threads);
+  }
+  if ((values.count("wb") != 0)) {
+    auto wb = parse_white_balance(values["wb"].as<std::string>());
+    if (!wb) {
+      return fail(wb.error());
+    }
+    options.white_balance = *wb;
+  }
+  if ((values.count("preset") != 0)) {
+    options.preset = values["preset"].as<std::string>();
+  }
+  if ((values.count("out") != 0)) {
+    options.out_dir = values["out"].as<std::string>();
+  }
+
+  std::string format_name = "jpg";
+  if ((values.count("output") != 0)) {
+    if (options.inputs.size() != 1) {
+      return fail("-o needs exactly one input file (use --out for several)");
+    }
+    options.output = values["output"].as<std::string>();
+    const std::filesystem::path output{std::u8string{options.output.begin(), options.output.end()}};
     const auto format = io::format_from_extension(output);
     if (!format) {
-      return fail("unknown output format '" + output.extension().string() + "' (use .jpg, .png or .tif)");
+      return fail("unknown output format '" + options.output + "' (use .jpg, .png or .tif)");
     }
     options.export_options.format = *format;
-    options.mode = Mode::Develop;
-  } else if (!options.input.empty()) {
-    options.mode = Mode::Info;
+    return Result{std::in_place, std::move(options)};
   }
-  return std::expected<Options, std::string>{std::in_place, std::move(options)};
+  if ((values.count("format") != 0)) {
+    format_name = values["format"].as<std::string>();
+  }
+  const auto format = io::format_from_extension(std::filesystem::path{"x." + format_name});
+  if (!format) {
+    return fail("unknown --format '" + format_name + "' (use jpg, png or tif)");
+  }
+  options.export_options.format = *format;
+  return Result{std::in_place, std::move(options)};
 }
 
 }  // namespace rawdev::cli

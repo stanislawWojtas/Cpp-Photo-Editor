@@ -9,6 +9,8 @@ module;
 
 #include <array>
 #include <cstddef>
+#include <variant>
+#include <vector>
 
 export module rawdev.ui;
 
@@ -60,6 +62,70 @@ inline constexpr float sharpen_radius_max = 3.0F;
 /// Shadows/highlights /100 -> -1 .. 1, saturation -> 1 + s/100 (0 .. 2),
 /// denoise /100 -> 0 .. 1, sharpen /50 -> amount 0 .. 2.
 [[nodiscard]] pipeline::DevelopSettings to_settings(const SliderState& sliders);
+
+/// Settings -> slider values (inverse of to_settings, used when settings are
+/// loaded from a sidecar or preset). Manual RGB white balance has no slider
+/// and becomes "as shot".
+[[nodiscard]] SliderState from_settings(const pipeline::DevelopSettings& settings);
+
+// ---------------------------------------------------------------------------
+// Undo / redo
+// ---------------------------------------------------------------------------
+
+/// Slider groups that change together; one Edit records one group.
+struct ExposureGroup {
+  float exposure_ev = 0.0F;
+  friend bool operator==(const ExposureGroup&, const ExposureGroup&) = default;
+};
+struct WhiteBalanceGroup {
+  bool camera_white_balance = true;
+  float temperature_k = 5500.0F;
+  float tint = 0.0F;
+  friend bool operator==(const WhiteBalanceGroup&, const WhiteBalanceGroup&) = default;
+};
+struct ToneGroup {
+  float contrast = 0.0F;
+  bool highlight_recovery = true;
+  float shadows = 0.0F;
+  float highlights = 0.0F;
+  float saturation = 0.0F;
+  friend bool operator==(const ToneGroup&, const ToneGroup&) = default;
+};
+struct DetailGroup {
+  float denoise = 0.0F;
+  float sharpen = 0.0F;
+  float sharpen_radius = 1.0F;
+  friend bool operator==(const DetailGroup&, const DetailGroup&) = default;
+};
+
+template <typename Group>
+struct Change {
+  Group before;
+  Group after;
+};
+
+/// One recorded change of one parameter group.
+using Edit = std::variant<Change<ExposureGroup>, Change<WhiteBalanceGroup>, Change<ToneGroup>, Change<DetailGroup>>;
+
+/// Undo/redo history. A step is the list of groups that changed between two
+/// committed slider states (normally one group: the slider just released).
+class History {
+ public:
+  /// Records the change from before to after (nothing if they are equal) and
+  /// drops the redo branch.
+  void record(const SliderState& before, const SliderState& after);
+  /// Restores the state before the last step; false if there is none.
+  bool undo(SliderState& state);
+  /// Re-applies the last undone step; false if there is none.
+  bool redo(SliderState& state);
+  [[nodiscard]] bool can_undo() const noexcept { return !undo_.empty(); }
+  [[nodiscard]] bool can_redo() const noexcept { return !redo_.empty(); }
+  void clear() noexcept;
+
+ private:
+  std::vector<std::vector<Edit>> undo_;
+  std::vector<std::vector<Edit>> redo_;
+};
 
 /// Small image for the live preview: the Bayer mosaic is binned 2x2 into
 /// one RGB pixel per CFA tile (no demosaicing needed), then box-averaged
