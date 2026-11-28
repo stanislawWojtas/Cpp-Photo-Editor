@@ -38,37 +38,70 @@ namespace {
 
 constexpr unsigned filters_xtrans = 9;
 
-/// LibRaw's in-memory stream that remembers whether a decoder tried to read
-/// past the end of the data. Many decoders ignore short reads and would
-/// silently fill the rest of a truncated image with garbage; this flag turns
-/// that case into a CorruptFile error.
+/// Bytes a decoder may request past the end of the file before the file is
+/// considered truncated. Several LibRaw decoders read in fixed pages (the
+/// Panasonic reader loads 0x4000-byte blocks) or prefetch bits, and on a valid
+/// file whose sensor data is the last thing in it they ask for a little more
+/// than what is left.
+constexpr std::int64_t overread_tolerance = 64 * 1024;
+
+/// LibRaw's in-memory stream that counts how many bytes decoders asked for
+/// beyond the end of the data. Many decoders ignore short reads and would
+/// silently fill the rest of a truncated image with garbage.
 class CheckedBufferStream final : public LibRaw_buffer_datastream {
  public:
   explicit CheckedBufferStream(std::span<const std::byte> bytes)
       : LibRaw_buffer_datastream(bytes.data(), bytes.size()) {}
 
   int read(void* ptr, size_t size, size_t nmemb) override {
-    const int count = LibRaw_buffer_datastream::read(ptr, size, nmemb);
-    if (size > 0 && (count < 0 || static_cast<size_t>(count) < nmemb)) {
-      short_read_ = true;
+    const INT64 available = std::max<INT64>(0, this->size() - tell());
+    const auto requested = static_cast<INT64>(size * nmemb);
+    if (requested > available) {
+      overread_ += requested - available;
     }
-    return count;
+    return LibRaw_buffer_datastream::read(ptr, size, nmemb);
   }
 
   int get_char() override {
     const int c = LibRaw_buffer_datastream::get_char();
     if (c < 0) {
-      short_read_ = true;
+      ++overread_;
     }
     return c;
   }
 
-  [[nodiscard]] bool short_read() const noexcept { return short_read_; }
-  void reset_short_read() noexcept { short_read_ = false; }
+  /// Total bytes requested past the end since the last reset.
+  [[nodiscard]] std::int64_t overread() const noexcept { return overread_; }
+  void reset_overread() noexcept { overread_ = 0; }
 
  private:
-  bool short_read_ = false;
+  std::int64_t overread_ = 0;
 };
+
+/// LibRaw with access to where the sensor data lives in the file (LibRaw
+/// keeps it in protected members).
+class RawDecoder final : public LibRaw {
+ public:
+  /// End offset of the raw sensor data, when the format declares its size.
+  [[nodiscard]] std::optional<std::int64_t> raw_data_end() const noexcept {
+    const auto& unpacker = libraw_internal_data.unpacker_data;
+    if (unpacker.data_offset <= 0 || unpacker.data_size <= 0) {
+      return std::nullopt;
+    }
+    return unpacker.data_offset + unpacker.data_size;
+  }
+};
+
+/// Decides whether a successfully unpacked file was actually cut short.
+[[nodiscard]] bool looks_truncated(const RawDecoder& raw, const CheckedBufferStream& stream, std::size_t file_size) {
+  // Either the declared sensor data does not fit in the file, or decoders ran
+  // well past the end (formats that do not declare the data size). A small
+  // overread is normal prefetching and not an error.
+  if (const auto end = raw.raw_data_end(); end && *end > static_cast<std::int64_t>(file_size)) {
+    return true;
+  }
+  return stream.overread() > overread_tolerance;
+}
 
 [[nodiscard]] std::string path_to_utf8(const std::filesystem::path& path) {
   const std::u8string text = path.u8string();
@@ -370,7 +403,7 @@ std::expected<RawImage, LoadError> load_raw_from_memory(std::span<const std::byt
     // The stream must outlive the LibRaw object, which only borrows it.
     CheckedBufferStream stream{bytes};
     // LibRaw keeps large internal tables, so it lives on the heap.
-    auto raw = std::make_unique<LibRaw>();
+    auto raw = std::make_unique<RawDecoder>();
 
     if (const int rc = raw->open_datastream(&stream); rc != LIBRAW_SUCCESS) {
       return libraw_failure(rc, bytes, name);
@@ -378,11 +411,11 @@ std::expected<RawImage, LoadError> load_raw_from_memory(std::span<const std::byt
     if (auto unsupported = check_supported(*raw, name)) {
       return *std::move(unsupported);
     }
-    stream.reset_short_read();
+    stream.reset_overread();
     if (const int rc = raw->unpack(); rc != LIBRAW_SUCCESS) {
       return libraw_failure(rc, bytes, name);
     }
-    if (stream.short_read()) {
+    if (looks_truncated(*raw, stream, bytes.size())) {
       return fail(LoadErrorCode::CorruptFile, name,
                   "image data ends before the end of the sensor data (truncated file)");
     }

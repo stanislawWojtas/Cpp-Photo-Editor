@@ -2,7 +2,8 @@
 //
 // Without arguments: prints the build information and exercises the core
 // module (C++20 module + mdspan) and the engine (jthread cancellation).
-// With a file argument: loads the RAW file and prints its metadata.
+// With a file argument: prints its RAW metadata; with -o it develops the file
+// and exports the result (see rawdev::cli::usage()).
 // Later stages start the GUI without arguments and the batch CLI with them.
 
 #include <cstddef>
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <span>
 #include <stop_token>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <variant>
@@ -22,20 +24,10 @@
 
 import rawdev.core;
 import rawdev.io;
+import rawdev.pipeline;
+import rawdev.cli;
 
 namespace {
-
-void print_help() {
-  std::cout << "Usage: rawdev [--help] [--version] [FILE]\n"
-               "\n"
-               "RawDev is a RAW photo developer. This early build reports build\n"
-               "information, or loads FILE and prints its RAW metadata; the GUI\n"
-               "and batch mode arrive in later stages.\n"
-               "\n"
-               "Options:\n"
-               "  -h, --help     show this help and exit\n"
-               "  -v, --version  show the version and exit\n";
-}
 
 int print_raw_info(const std::filesystem::path& path) {
   const auto image = rawdev::io::load_raw(path);
@@ -66,24 +58,57 @@ int print_raw_info(const std::filesystem::path& path) {
   return EXIT_SUCCESS;
 }
 
-int run(std::span<char* const> args) {
-  if (args.size() > 1) {
-    const std::string_view arg{args[1]};
-    if (arg == "-h" || arg == "--help") {
-      print_help();
+int develop(const rawdev::cli::Options& options) {
+  const auto raw = rawdev::io::load_raw(std::filesystem::path{options.input});
+  if (!raw) {
+    std::cerr << "rawdev: " << raw.error().message << '\n';
+    return EXIT_FAILURE;
+  }
+  const auto image = rawdev::pipeline::develop(*raw, {.white_balance = options.white_balance});
+  if (!image) {
+    std::cerr << "rawdev: " << image.error().message << '\n';
+    return EXIT_FAILURE;
+  }
+  if (const auto written =
+          rawdev::io::export_image(*image, std::filesystem::path{options.output}, options.export_options);
+      !written) {
+    std::cerr << "rawdev: " << written.error().message << '\n';
+    return EXIT_FAILURE;
+  }
+  std::cout << "wrote " << options.output << " (" << image->width() << " x " << image->height() << ")\n";
+  return EXIT_SUCCESS;
+}
+
+int print_build_info();
+
+int run(std::span<char* const> argv) {
+  std::vector<std::string_view> args;
+  for (std::size_t i = 1; i < argv.size(); ++i) {
+    args.emplace_back(argv[i]);
+  }
+  const auto options = rawdev::cli::parse_arguments(args);
+  if (!options) {
+    std::cerr << "rawdev: " << options.error() << '\n';
+    return EXIT_FAILURE;
+  }
+  switch (options->mode) {
+    case rawdev::cli::Mode::Help:
+      std::cout << rawdev::cli::usage();
       return EXIT_SUCCESS;
-    }
-    if (arg == "-v" || arg == "--version") {
+    case rawdev::cli::Mode::Version:
       std::cout << "rawdev " << rawdev::core::version() << '\n';
       return EXIT_SUCCESS;
-    }
-    if (arg.starts_with('-')) {
-      std::cerr << "rawdev: unknown option '" << arg << "' (see --help)\n";
-      return EXIT_FAILURE;
-    }
-    return print_raw_info(std::filesystem::path{args[1]});
+    case rawdev::cli::Mode::Info:
+      return print_raw_info(std::filesystem::path{options->input});
+    case rawdev::cli::Mode::Develop:
+      return develop(*options);
+    case rawdev::cli::Mode::BuildInfo:
+      break;
   }
+  return print_build_info();
+}
 
+int print_build_info() {
   constexpr std::size_t height = 4;
   constexpr std::size_t width = 6;
   std::vector<float> pixels(height * width);

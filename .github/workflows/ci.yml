@@ -170,6 +170,9 @@ jobs:
           backend=$(grep "mdspan backend" rawdev.out | awk -F': ' '{print $2}')
           echo "**${{ matrix.name }}**: mdspan backend = \`${backend}\`" >> "$GITHUB_STEP_SUMMARY"
           ./build/${{ matrix.preset }}/src/rawdev testdata/raw/sony_ilce-7s.arw
+          for ext in jpg png tif; do
+            ./build/${{ matrix.preset }}/src/rawdev testdata/raw/nikon_d3000.nef -o "developed.$ext"
+          done
           if ./build/${{ matrix.preset }}/src/rawdev testdata/raw/missing.arw; then
             echo "rawdev must fail for a missing file" && exit 1
           fi

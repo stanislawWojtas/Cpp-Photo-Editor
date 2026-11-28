@@ -117,6 +117,15 @@ void write_file(const fs::path& path, std::span<const std::byte> bytes) {
   return name;
 }
 
+/// LibRaw with access to the declared position of the sensor data.
+class ReferenceDecoder : public LibRaw {
+ public:
+  [[nodiscard]] std::int64_t raw_data_end() const {
+    const auto& unpacker = libraw_internal_data.unpacker_data;
+    return unpacker.data_offset > 0 && unpacker.data_size > 0 ? unpacker.data_offset + unpacker.data_size : 0;
+  }
+};
+
 /// LibRaw opened directly on a sample, as the reference for comparisons.
 [[nodiscard]] std::unique_ptr<LibRaw> open_reference(const fs::path& path) {
   auto raw = std::make_unique<LibRaw>();
@@ -302,7 +311,8 @@ INSTANTIATE_TEST_SUITE_P(Cameras, BayerSampleTest,
                          ::testing::Values(BayerSample{"panasonic_dmc-lx7.rw2", "Panasonic"},
                                            BayerSample{"canon_eos_r6.cr3", "Canon"},
                                            BayerSample{"sony_ilce-7s.arw", "Sony"},
-                                           BayerSample{"apple_iphone_xs_bayer.dng", "Apple"}),
+                                           BayerSample{"apple_iphone_xs_bayer.dng", "Apple"},
+                                           BayerSample{"nikon_d3000.nef", "Nikon"}),
                          [](const auto& test) { return test_name(test.param.file); });
 
 TEST(LoadRawSamples, IphoneBayerDngIsDetectedAsBayer) {
@@ -359,7 +369,45 @@ TEST_P(TruncatedSampleTest, TruncatedFileIsCorrupt) {
 
 INSTANTIATE_TEST_SUITE_P(Cameras, TruncatedSampleTest,
                          ::testing::Values("panasonic_dmc-lx7.rw2", "canon_eos_r6.cr3", "sony_ilce-7s.arw",
-                                           "apple_iphone_xs_bayer.dng"),
+                                           "apple_iphone_xs_bayer.dng", "nikon_d3000.nef"),
+                         [](const auto& test) { return test_name(test.param); });
+
+// A valid file whose sensor data is the very last thing in it must load:
+// decoders that prefetch past the end are not a sign of truncation.
+class TrimmedSampleTest : public ::testing::TestWithParam<const char*> {};
+
+TEST_P(TrimmedSampleTest, FileEndingRightAfterSensorDataLoads) {
+  const auto path = rawdev::test::sample(GetParam());
+  RAWDEV_REQUIRE_SAMPLE(path);
+  const auto bytes = read_file(path);
+
+  ReferenceDecoder reference;
+  ASSERT_EQ(reference.open_buffer(bytes.data(), bytes.size()), LIBRAW_SUCCESS);
+  const std::int64_t end = reference.raw_data_end();
+  const auto full = rawdev::io::load_raw_from_memory(bytes, GetParam());
+  if (end <= 0 || end >= static_cast<std::int64_t>(bytes.size())) {
+    // The sensor data already ends at EOF (or its size is undeclared, as in
+    // RW2, whose reader loads 0x4000-byte pages): the untouched file is the case.
+    EXPECT_TRUE(full.has_value()) << full.error().message;
+    return;
+  }
+
+  const std::span<const std::byte> trimmed{bytes.data(), static_cast<std::size_t>(end)};
+  const auto cut = rawdev::io::load_raw_from_memory(trimmed, GetParam());
+  ASSERT_TRUE(full.has_value()) << full.error().message;
+  ASSERT_TRUE(cut.has_value()) << cut.error().message;
+
+  const auto& a = std::get<BayerData>(full->data).mosaic;
+  const auto& b = std::get<BayerData>(cut->data).mosaic;
+  ASSERT_EQ(a.data().size(), b.data().size());
+  EXPECT_TRUE(std::ranges::equal(a.data(), b.data()));
+}
+
+// Only formats whose declared data block (data_offset + data_size) is the whole
+// sensor data. For CR3 and tiled DNG LibRaw's data_size covers one track or
+// tile list, so trimming there would cut real image data.
+INSTANTIATE_TEST_SUITE_P(Cameras, TrimmedSampleTest,
+                         ::testing::Values("panasonic_dmc-lx7.rw2", "sony_ilce-7s.arw", "nikon_d3000.nef"),
                          [](const auto& test) { return test_name(test.param); });
 
 }  // namespace

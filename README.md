@@ -11,11 +11,47 @@ samodzielnie i przyspieszamy wielowątkowo. Interfejs powstanie w Dear ImGui, a 
 | Etap | Zakres | Stan |
 |---|---|---|
 | 1 | Szkielet repozytorium, CMake + vcpkg, CI na Windows/Linux/macOS, prototyp modułów C++20, `std::mdspan` i `std::jthread` | gotowe |
-| 2 | `Image<T, N>`, wczytywanie RAW przez LibRaw z błędami w `std::expected`, metadane, Bayer vs ProRAW | w review |
-| 3+ | potok przetwarzania, GUI, CLI, benchmarki | zaplanowane |
+| 2 | `Image<T, N>`, wczytywanie RAW przez LibRaw z błędami w `std::expected`, metadane, Bayer vs ProRAW | gotowe |
+| 3 | Potok bazowy: czerń, balans bieli, demozaikowanie bilinearne, macierz koloru do Rec.2020, gamma sRGB, orientacja, eksport JPEG/PNG16/TIFF16, proste CLI | w review |
+| 4+ | kafelki i wątki, GUI, krzywe, filtry, AHD, pełne CLI, benchmarki | zaplanowane |
 
-Program `rawdev` bez argumentów wypisuje informacje o buildzie, a z plikiem RAW (`rawdev zdjecie.cr3`) wczytuje go i
-wypisuje metadane: aparat, wymiary, wzór CFA, poziomy czerni i bieli, balans bieli i orientację.
+## Użycie
+
+```bash
+rawdev                                   # informacje o buildzie
+rawdev zdjecie.cr3                       # metadane pliku RAW
+rawdev zdjecie.cr3 -o wynik.jpg          # wywołanie i eksport do JPEG (jakość 92)
+rawdev zdjecie.nef -o wynik.tif          # TIFF 16 bit
+rawdev zdjecie.dng -o wynik.png --wb 5500K:+10 --quality 95
+rawdev --help
+```
+
+Format wyjściowy wynika z rozszerzenia: `.jpg`/`.jpeg` (JPEG 8 bit), `.png` (PNG 16 bit), `.tif`/`.tiff` (TIFF 16 bit,
+kompresja deflate). Każdy plik ma osadzony profil ICC sRGB. Balans bieli (`--wb`): `camera` (domyślnie, z aparatu),
+`daylight`, mnożniki `R,G,B` (np. `2.1,1,1.6`) albo temperatura w kelwinach z opcjonalnym odcieniem (`5500K`,
+`5500K:+10`). Orientacja z aparatu jest zawsze stosowana.
+
+## Potok przetwarzania (etap 3)
+
+Każdy algorytm jest napisany ręcznie w module `rawdev.pipeline` ([src/pipeline](src/pipeline)); każdy etap to osobny typ
+z własnymi parametrami, spełniający koncept `PipelineStage` (`process(wejście, wyjście, parametry)`):
+
+1. **Czerń i normalizacja** (`BlackLevelStage`): odjęcie czerni wspólnej, per kanał i wzorca DNG, skalowanie do
+   `float` [0, 1] (biel → 1).
+2. **Balans bieli** (`WhiteBalanceStage`): mnożniki z aparatu, światło dzienne z macierzy aparatu, ręczne RGB albo
+   temperatura/odcień (punkt bieli z krzywej światła dziennego CIE lub krzywej Plancka, przeliczony macierzą aparatu);
+   po pomnożeniu obcięcie do 1, żeby prześwietlenia nie robiły się różowe.
+3. **Demozaikowanie bilinearne** (`BilinearDemosaicStage`): brakujący kolor to średnia sąsiadów 3×3 tego koloru;
+   działa dla RGGB, BGGR, GRBG i GBRG. Apple ProRAW (liniowe RGB) pomija ten krok.
+4. **Kolor** (`ColorMatrixStage`): kamera → XYZ → liniowa Rec.2020 (przestrzeń robocza), wiersze macierzy
+   znormalizowane tak, że biel kamery daje biel.
+5. **Wyjście** (`OutputEncodeStage`): Rec.2020 → sRGB (macierz `constexpr`), obcięcie i krzywa sRGB z tablicy LUT
+   liczonej w czasie kompilacji (`constexpr` exp/log, interpolacja liniowa, błąd < 2·10⁻⁵).
+6. **Orientacja** (`OrientationStage`): wszystkie 8 przypadków EXIF.
+
+Zgodność z wzorcem: test `DcrawReferenceTest` wywołuje te same pliki przez `dcraw_process` z LibRaw (tylko w testach)
+ustawione na te same założenia i porównuje wynik 16-bitowy. Zmierzone PSNR: 74,6–83,8 dB na sześciu próbkach (Panasonic,
+Sony, Nikon, Canon, iPhone Bayer i ProRAW); próg w teście to 60 dB i średnia różnica kanału poniżej 0,1 %.
 
 ## Wymagania
 
@@ -25,7 +61,7 @@ wypisuje metadane: aparat, wymiary, wzór CFA, poziomy czerni i bieli, balans bi
 | Linux | GCC 14 lub Clang 19 (z `clang-scan-deps-19`) | CMake ≥ 3.28, Ninja ≥ 1.11, vcpkg |
 | macOS | LLVM z Homebrew (nie Apple Clang) | CMake ≥ 3.28, Ninja, vcpkg |
 
-Zależności (LibRaw, GoogleTest i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
+Zależności (LibRaw, libjpeg-turbo, libpng, libtiff, GoogleTest i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
 przypięte przez `builtin-baseline`). CLion ma wbudowane CMake i Ninja, więc w nim wystarczy kompilator i vcpkg.
 
 ### vcpkg (jednorazowo)
@@ -88,7 +124,10 @@ ctest --preset linux-gcc-debug
 Testy jednostkowe są napisane w GoogleTest i uruchamiane przez `ctest` (krok `test` w presetach workflow). Sprawdzają
 moduł `rawdev.core` (`Image<T, N>`, widoki `mdspan`, ochronę przed przepełnieniem rozmiaru, macierze 3×3), anulowanie
 zadań `std::jthread` oraz wczytywanie RAW: brak pliku, plik z losowych bajtów, obcięty plik i DNG z JPEG XL zwracają
-właściwy `LoadError`, a poprawne pliki dają metadane zgodne z tym, co raportuje LibRaw.
+właściwy `LoadError`, a poprawne pliki dają metadane zgodne z tym, co raportuje LibRaw. Testy potoku sprawdzają kryterium
+każdego algorytmu (czerń → 0, szara karta → R = G = B, jednolity Bayer w czterech układach, powrót XYZ ↔ sRGB/Rec.2020,
+LUT zgodna ze wzorem, 8 orientacji), eksport dekodują z powrotem libjpeg/libpng/libtiff (wymiary, wartości, profil ICC),
+a całość jest porównywana z `dcraw_process` (PSNR).
 
 ### Pliki testowe RAW
 
@@ -97,11 +136,11 @@ trafiają do repozytorium: skrypt pobiera je do katalogu `testdata/raw/` (ignoro
 Działa tak samo na Windows, Linux i macOS:
 
 ```bash
-cmake -P scripts/fetch_test_data.cmake                          # zestaw CI (~75 MB)
+cmake -P scripts/fetch_test_data.cmake                          # zestaw CI (~85 MB)
 cmake -DRAWDEV_SAMPLE_SET=full -P scripts/fetch_test_data.cmake  # dodatkowe aparaty
 ```
 
-Zestaw CI: Panasonic RW2, Canon CR3, Sony ARW, iPhone XS DNG (Bayer), iPhone 12 Pro (Apple ProRAW) i Fujifilm X-S10
+Zestaw CI: Panasonic RW2, Canon CR3, Sony ARW, Nikon NEF, iPhone XS DNG (Bayer), iPhone 12 Pro (Apple ProRAW) i Fujifilm X-S10
 (X-Trans). Bez pobranych plików testy na próbkach są pomijane (`SKIPPED`); w CI zmienna `RAWDEV_REQUIRE_TEST_DATA=1`
 zamienia brak pliku w błąd. Inny katalog z próbkami można wskazać zmienną `RAWDEV_TEST_DATA_DIR`.
 
@@ -118,10 +157,10 @@ zamienia brak pliku w błąd. Inny katalog z próbkami można wskazać zmienną 
 src/
   core/      moduł rawdev.core: Image<T, N>, widoki mdspan, macierze 3x3, później kafelki i LUT-y
   engine/    wątki i anulowanie renderów (std::jthread), później cache etapów i profiler
-  io/        moduł rawdev.io: wczytywanie RAW (LibRaw) do std::expected, później eksport i JSON
-  pipeline/  etapy potoku przetwarzania (kolejne etapy)
+  io/        moduł rawdev.io: wczytywanie RAW (LibRaw), eksport JPEG/PNG16/TIFF16 z profilem ICC, później JSON
+  pipeline/  moduł rawdev.pipeline: etapy potoku (czerń, balans bieli, demozaikowanie, kolor, gamma, orientacja)
   ui/        Dear ImGui (kolejne etapy)
-  cli/       tryb wsadowy i --help (kolejne etapy)
+  cli/       moduł rawdev.cli: prosty parser argumentów (pełne CLI w kolejnym etapie)
   main.cpp
 tests/       testy GoogleTest
 bench/       benchmarki Google Benchmark (kolejne etapy)
@@ -139,11 +178,14 @@ docs/        dokumentacja, w tym OGRANICZENIA.md
 | `std::jthread` + `std::stop_token` | [src/engine/cancellable_task.cpp](src/engine/cancellable_task.cpp) |
 | Szablon klasy + koncept typu piksela: `Image<T, Channels>`, `PixelComponent` | [src/core/image.cppm:30](src/core/image.cppm#L30), [src/core/image.cppm:69](src/core/image.cppm#L69) |
 | Partycje modułów (`rawdev.core:image`, `rawdev.core:matrix`) | [src/core/core.cppm](src/core/core.cppm) |
-| Widoki `mdspan` na płaszczyznach obrazu bez kopiowania | [src/core/image.cppm:114](src/core/image.cppm#L114) |
-| `std::expected`: rozmiar obrazu bez przepełnienia, błędy wczytywania RAW | [src/core/image.cppm:88](src/core/image.cppm#L88), [src/io/io.cppm:224](src/io/io.cppm#L224) |
-| `std::variant`: Bayer albo liniowe RGB (ProRAW) | [src/io/io.cppm:208](src/io/io.cppm#L208), użycie w [src/main.cpp:51](src/main.cpp#L51) |
+| Widoki `mdspan` na płaszczyznach obrazu bez kopiowania | [src/core/image.cppm:116](src/core/image.cppm#L116) |
+| `std::expected`: rozmiar obrazu bez przepełnienia, błędy wczytywania RAW | [src/core/image.cppm:88](src/core/image.cppm#L88), [src/io/io.cppm:225](src/io/io.cppm#L225) |
+| `std::variant`: Bayer albo liniowe RGB (ProRAW) | [src/io/io.cppm:209](src/io/io.cppm#L209), użycie w [src/main.cpp:43](src/main.cpp#L43) |
 | `constexpr`: macierze 3×3 i ich odwracanie (sprawdzane `static_assert`) | [src/core/matrix.cppm:47](src/core/matrix.cppm#L47), [tests/matrix_test.cpp](tests/matrix_test.cpp) |
-| `std::ranges` (algorytmy) | [src/io/raw_loader.cpp:99](src/io/raw_loader.cpp#L99), [src/io/tiff_scan.cpp:89](src/io/tiff_scan.cpp#L89) |
+| Koncept `PipelineStage` dla etapów potoku | [src/pipeline/pipeline.cppm:56](src/pipeline/pipeline.cppm#L56) |
+| `std::variant` + `std::visit`: tryby balansu bieli | [src/pipeline/pipeline.cppm:190](src/pipeline/pipeline.cppm#L190), [src/pipeline/develop.cpp:89](src/pipeline/develop.cpp#L89) |
+| `constexpr`: LUT gamma sRGB i macierze Rec.2020/sRGB liczone w czasie kompilacji | [src/pipeline/gamma.cppm:113](src/pipeline/gamma.cppm#L113), [src/pipeline/color.cppm:30](src/pipeline/color.cppm#L30) |
+| `std::ranges` (algorytmy) | [src/io/raw_loader.cpp:132](src/io/raw_loader.cpp#L132), [src/io/tiff_scan.cpp:92](src/io/tiff_scan.cpp#L92) |
 
 Lista będzie uzupełniana wraz z kolejnymi etapami.
 
@@ -155,7 +197,8 @@ Ograniczenia platform i kompilatorów oraz przyjęte obejścia: [docs/OGRANICZEN
 
 Kod RawDev: MIT, zobacz [LICENSE](LICENSE).
 
-RawDev korzysta z biblioteki [LibRaw](https://www.libraw.org) (licencja LGPL-2.1 lub CDDL-1.0, do wyboru). Żeby nie
+Eksport korzysta z libjpeg-turbo (licencje IJG/BSD), libpng (licencja libpng) i libtiff (licencja libtiff), które
+pozwalają na linkowanie statyczne. RawDev korzysta też z biblioteki [LibRaw](https://www.libraw.org) (licencja LGPL-2.1 lub CDDL-1.0, do wyboru). Żeby nie
 przenosić wymagań LGPL na kod projektu, LibRaw jest zawsze linkowana **dynamicznie**: na Windows jako DLL
 (`raw_r.dll` obok `rawdev.exe`), na Linux i macOS jako biblioteka współdzielona dzięki własnym tripletom vcpkg
 (`cmake/triplets/x64-linux-rawdev.cmake`, `cmake/triplets/arm64-osx-rawdev.cmake`), które budują dynamicznie tylko
