@@ -170,6 +170,13 @@ struct App {
   bool show_help = false;      // opened from the Help menu
   bool show_original = false;  // preview with the default settings (before/after)
   bool show_clipping = false;  // clipped highlights red, clipped shadows blue
+  // Crop tool: while it is open the preview shows the uncropped image.
+  bool cropping = false;
+  pipeline::CropRect crop_before_tool{};  // restored by Esc
+  CropHandle crop_drag = CropHandle::None;
+  pipeline::CropRect crop_drag_start{};
+  std::array<double, 2> crop_drag_mouse{};  // fractions of the image
+  std::size_t crop_aspect = 0;              // index into crop_aspects
 };
 
 /// UTF-8 text of a path. path::string() converts to the ANSI code page on
@@ -194,6 +201,7 @@ void open_file(App& app) {
   app.render_error.clear();
   app.raw_path = path;
   app.history.clear();
+  app.cropping = false;
   // Settings saved next to the photo come back when it is opened again.
   app.sliders = SliderState{};
   app.settings_message.clear();
@@ -419,6 +427,128 @@ void draw_histogram(const App& app) {
 
 /// Label colour of a setting that differs from its default.
 constexpr ImU32 changed_color = IM_COL32(255, 196, 80, 255);
+
+// ---------------------------------------------------------------------------
+// Crop tool
+// ---------------------------------------------------------------------------
+
+struct CropAspect {
+  const char* name;
+  double ratio;  // width / height in pixels; 0 = free, -1 = the uncropped image
+};
+
+constexpr std::array<CropAspect, 9> crop_aspects{{{.name = "Free", .ratio = 0.0},
+                                                  {.name = "Original", .ratio = -1.0},
+                                                  {.name = "1:1", .ratio = 1.0},
+                                                  {.name = "4:3", .ratio = 4.0 / 3.0},
+                                                  {.name = "3:4", .ratio = 3.0 / 4.0},
+                                                  {.name = "3:2", .ratio = 3.0 / 2.0},
+                                                  {.name = "2:3", .ratio = 2.0 / 3.0},
+                                                  {.name = "16:9", .ratio = 16.0 / 9.0},
+                                                  {.name = "9:16", .ratio = 9.0 / 16.0}}};
+
+/// Width / height of the shown image (the uncropped one while cropping).
+[[nodiscard]] double image_aspect(const App& app) {
+  return app.texture_height == 0 ? 1.0
+                                 : static_cast<double>(app.texture_width) / static_cast<double>(app.texture_height);
+}
+
+/// The chosen crop ratio in pixels, 0 for free.
+[[nodiscard]] double crop_ratio(const App& app) {
+  const double ratio = crop_aspects[app.crop_aspect].ratio;
+  return ratio < 0.0 ? image_aspect(app) : ratio;
+}
+
+void open_crop_tool(App& app) {
+  app.cropping = true;
+  app.crop_before_tool = app.sliders.crop;
+}
+
+/// Closes the tool; cancel puts back the crop it was opened with.
+void close_crop_tool(App& app, bool cancel) {
+  if (cancel) {
+    app.sliders.crop = app.crop_before_tool;
+  }
+  app.cropping = false;
+  app.crop_drag = CropHandle::None;
+}
+
+[[nodiscard]] ImGuiMouseCursor cursor_for(CropHandle handle) {
+  switch (handle) {
+    case CropHandle::Move:
+      return ImGuiMouseCursor_ResizeAll;
+    case CropHandle::Left:
+    case CropHandle::Right:
+      return ImGuiMouseCursor_ResizeEW;
+    case CropHandle::Top:
+    case CropHandle::Bottom:
+      return ImGuiMouseCursor_ResizeNS;
+    case CropHandle::TopLeft:
+    case CropHandle::BottomRight:
+      return ImGuiMouseCursor_ResizeNWSE;
+    case CropHandle::TopRight:
+    case CropHandle::BottomLeft:
+      return ImGuiMouseCursor_ResizeNESW;
+    case CropHandle::None:
+      break;
+  }
+  return ImGuiMouseCursor_Arrow;
+}
+
+/// Mouse handling and drawing of the crop over the image at p0 (size on
+/// screen). Must follow the canvas item, whose clicks it uses.
+void draw_crop_tool(App& app, ImVec2 p0, ImVec2 size) {
+  pipeline::CropRect& crop = app.sliders.crop;
+  const ImVec2 mouse = ImGui::GetIO().MousePos;
+  const double mx = (mouse.x - p0.x) / size.x;
+  const double my = (mouse.y - p0.y) / size.y;
+  const float grab = ImGui::GetFontSize() * 0.6F;  // handle reach in pixels
+  const double tolerance_x = grab / size.x;
+  const double tolerance_y = grab / size.y;
+
+  if (ImGui::IsItemActivated()) {
+    app.crop_drag = crop_handle_at(crop, mx, my, tolerance_x, tolerance_y);
+    app.crop_drag_start = crop;
+    app.crop_drag_mouse = {mx, my};
+  }
+  if (ImGui::IsItemActive() && app.crop_drag != CropHandle::None) {
+    crop = drag_crop(app.crop_drag_start, app.crop_drag, mx - app.crop_drag_mouse[0], my - app.crop_drag_mouse[1],
+                     crop_ratio(app), image_aspect(app));
+  } else {
+    app.crop_drag = CropHandle::None;
+  }
+  const CropHandle under_mouse = app.crop_drag != CropHandle::None ? app.crop_drag
+                                 : ImGui::IsItemHovered() ? crop_handle_at(crop, mx, my, tolerance_x, tolerance_y)
+                                                          : CropHandle::None;
+  if (under_mouse != CropHandle::None) {
+    ImGui::SetMouseCursor(cursor_for(under_mouse));
+  }
+
+  // Outside the crop darker, the crop framed with thirds and handles.
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const ImVec2 p1{p0.x + size.x, p0.y + size.y};
+  const ImVec2 c0{p0.x + static_cast<float>(crop.left) * size.x, p0.y + static_cast<float>(crop.top) * size.y};
+  const ImVec2 c1{p0.x + static_cast<float>(crop.right) * size.x, p0.y + static_cast<float>(crop.bottom) * size.y};
+  const ImU32 shade = IM_COL32(0, 0, 0, 150);
+  draw->AddRectFilled(p0, ImVec2(p1.x, c0.y), shade);
+  draw->AddRectFilled(ImVec2(p0.x, c1.y), p1, shade);
+  draw->AddRectFilled(ImVec2(p0.x, c0.y), ImVec2(c0.x, c1.y), shade);
+  draw->AddRectFilled(ImVec2(c1.x, c0.y), ImVec2(p1.x, c1.y), shade);
+  const ImU32 line = IM_COL32(255, 255, 255, 110);
+  for (int i = 1; i < 3; ++i) {
+    const float t = static_cast<float>(i) / 3.0F;
+    const float x = c0.x + ((c1.x - c0.x) * t);
+    const float y = c0.y + ((c1.y - c0.y) * t);
+    draw->AddLine(ImVec2(x, c0.y), ImVec2(x, c1.y), line);
+    draw->AddLine(ImVec2(c0.x, y), ImVec2(c1.x, y), line);
+  }
+  draw->AddRect(c0, c1, IM_COL32(255, 255, 255, 230), 0.0F, 0, 1.5F);
+  const float half = grab * 0.5F;
+  for (const ImVec2 corner : {c0, ImVec2(c1.x, c0.y), ImVec2(c0.x, c1.y), c1}) {
+    draw->AddRectFilled(ImVec2(corner.x - half, corner.y - half), ImVec2(corner.x + half, corner.y + half),
+                        IM_COL32(255, 255, 255, 255));
+  }
+}
 
 /// A slider with a text field next to it for typing an exact value, then the
 /// label. Both edit the same value; a typed value is clamped to the range
@@ -675,6 +805,29 @@ void draw_controls(App& app) {
     s.crop = turn_crop(s.crop, 1);
   }
   slider_row("Straighten (deg)", s, &SliderState::straighten, -straighten_limit, straighten_limit, "%.1f");
+  ImGui::BeginDisabled(app.raw == nullptr);
+  if (!app.cropping && ImGui::Button("Crop...")) {
+    open_crop_tool(app);
+  } else if (app.cropping && ImGui::Button("Done (Enter)")) {
+    close_crop_tool(app, false);
+  }
+  ImGui::SetItemTooltip("Drag the corners or edges of the frame on the photo; Esc cancels");
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0F);
+  if (ImGui::BeginCombo("Ratio", crop_aspects[app.crop_aspect].name)) {
+    for (std::size_t i = 0; i < crop_aspects.size(); ++i) {
+      if (ImGui::Selectable(crop_aspects[i].name, i == app.crop_aspect)) {
+        app.crop_aspect = i;
+        // The new ratio fits inside the current crop (the uncropped image
+        // is on screen only while cropping, so the ratio is measured there).
+        if (app.cropping) {
+          s.crop = fit_crop_aspect(s.crop, crop_ratio(app), image_aspect(app));
+        }
+      }
+    }
+    ImGui::EndCombo();
+  }
   if (ImGui::Button("Reset crop & rotation")) {
     s.quarter_turns = 0;
     s.straighten = 0.0F;
@@ -715,20 +868,30 @@ void draw_controls(App& app) {
   ImGui::EndChild();
 }
 
-void draw_preview(const App& app) {
+void draw_preview(App& app) {
   ImGui::SameLine();
-  ImGui::BeginChild("preview", ImVec2(0, 0));
+  ImGui::BeginChild("preview", ImVec2(0, 0), ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   if (app.texture != 0) {
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 area = ImGui::GetContentRegionAvail();
-    const float scale =
-        std::min(area.x / static_cast<float>(app.texture_width), area.y / static_cast<float>(app.texture_height));
-    const ImVec2 size{static_cast<float>(app.texture_width) * scale, static_cast<float>(app.texture_height) * scale};
-    ImGui::SetCursorPos(ImVec2((area.x - size.x) * 0.5F, (area.y - size.y) * 0.5F));
-    const ImVec2 corner = ImGui::GetCursorScreenPos();
-    ImGui::Image(static_cast<ImTextureID>(app.texture), size);
+    // The canvas takes the mouse (crop handles); the image is drawn under it.
+    ImGui::InvisibleButton("canvas", ImVec2(std::max(area.x, 1.0F), std::max(area.y, 1.0F)));
+    const ViewArea view_area{.image_width = static_cast<double>(app.texture_width),
+                             .image_height = static_cast<double>(app.texture_height),
+                             .area_width = area.x,
+                             .area_height = area.y};
+    const ScreenRect shown = image_rect(PreviewView{}, view_area);
+    const ImVec2 p0{origin.x + static_cast<float>(shown.x), origin.y + static_cast<float>(shown.y)};
+    const ImVec2 size{static_cast<float>(shown.width), static_cast<float>(shown.height)};
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddImage(static_cast<ImTextureID>(app.texture), p0, ImVec2(p0.x + size.x, p0.y + size.y));
+    if (app.cropping && !app.show_original) {
+      draw_crop_tool(app, p0, size);
+    }
     if (app.show_original) {
+      const ImVec2 corner{std::max(p0.x, origin.x), std::max(p0.y, origin.y)};
       const float pad = ImGui::GetFontSize() * 0.5F;
-      ImDrawList* draw = ImGui::GetWindowDrawList();
       const ImVec2 text_size = ImGui::CalcTextSize("Original");
       draw->AddRectFilled(corner, ImVec2(corner.x + text_size.x + (2 * pad), corner.y + text_size.y + (2 * pad)),
                           IM_COL32(0, 0, 0, 160));
@@ -797,7 +960,10 @@ int run_gui(const std::string& initial_file) {
       glfwPollEvents();
 
       // A slider changed: cancel the outdated render and start a new one.
-      const SliderState shown = app.show_original ? SliderState{} : app.sliders;
+      SliderState shown = app.show_original ? SliderState{} : app.sliders;
+      if (app.cropping) {
+        shown.crop = {};  // the crop tool shows the whole image under the frame
+      }
       if (app.raw != nullptr && (app.render_pending || shown != app.rendered_sliders)) {
         app.rendered_sliders = shown;
         app.render_pending = false;
@@ -872,6 +1038,13 @@ int run_gui(const std::string& initial_file) {
         }
         if (ImGui::IsKeyPressed(ImGuiKey_J, false)) {
           set_show_clipping(app, !app.show_clipping);
+        }
+        if (app.cropping &&
+            (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
+          close_crop_tool(app, false);
+        }
+        if (app.cropping && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+          close_crop_tool(app, true);
         }
         if (app.raw != nullptr && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_C)) {
           copy_settings(app);
