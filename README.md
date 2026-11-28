@@ -15,25 +15,41 @@ samodzielnie i przyspieszamy wielowątkowo. Interfejs powstanie w Dear ImGui, a 
 | 3 | Potok bazowy: czerń, balans bieli, demozaikowanie bilinearne, macierz koloru do Rec.2020, gamma sRGB, orientacja, eksport JPEG/PNG16/TIFF16, proste CLI | gotowe |
 | 4 | Silnik: kafelki liczone równolegle przez pulę wątków, anulowanie renderu, cache etapów (Boost.Signals2), profiler, benchmark wątków | gotowe |
 | 5 | Okno (GLFW + OpenGL 3.3 + Dear ImGui): podgląd na żywo, suwaki, histogram, eksport, pomoc | gotowe |
-| 6 | Odzyskiwanie świateł, krzywa tonalna, nasycenie, auto-ekspozycja, odszumianie, wyostrzanie, gorące piksele | w review |
-| 7+ | AHD, pełne CLI | zaplanowane |
+| 6 | Odzyskiwanie świateł, krzywa tonalna, nasycenie, auto-ekspozycja, odszumianie, wyostrzanie, gorące piksele | gotowe |
+| 9 | Ustawienia w JSON obok zdjęcia, presety, undo/redo, tryb wsadowy CLI (Boost.Program_options) | w review |
 
 ## Użycie
 
 ```bash
-rawdev                                   # okno programu (GUI)
-rawdev --build-info                      # informacje o buildzie
-rawdev zdjecie.cr3                       # metadane pliku RAW
-rawdev zdjecie.cr3 -o wynik.jpg          # wywołanie i eksport do JPEG (jakość 92)
-rawdev zdjecie.nef -o wynik.tif          # TIFF 16 bit
-rawdev zdjecie.dng -o wynik.png --wb 5500K:+10 --quality 95
-rawdev --help
+rawdev                                            # okno programu (GUI)
+rawdev --help                                     # opcje wiersza poleceń
+rawdev --info zdjecie.cr3                         # metadane pliku RAW
+rawdev zdjecie.nef -o wynik.tif                   # jeden plik do TIFF 16 bit
+rawdev --preset wyglad.json --out ./jpg ./zdjecia/*.dng   # cała seria
+rawdev --format png --threads 8 --wb 5500K ./zdjecia      # wszystkie RAW-y z folderu
+rawdev --build-info                               # informacje o buildzie
 ```
 
-Format wyjściowy wynika z rozszerzenia: `.jpg`/`.jpeg` (JPEG 8 bit), `.png` (PNG 16 bit), `.tif`/`.tiff` (TIFF 16 bit,
-kompresja deflate). Każdy plik ma osadzony profil ICC sRGB. Balans bieli (`--wb`): `camera` (domyślnie, z aparatu),
-`daylight`, mnożniki `R,G,B` (np. `2.1,1,1.6`) albo temperatura w kelwinach z opcjonalnym odcieniem (`5500K`,
-`5500K:+10`). Orientacja z aparatu jest zawsze stosowana.
+Tryb wsadowy (Boost.Program_options): wejściem mogą być pliki, foldery (wszystkie pliki RAW w środku) lub wzorce
+`*`/`?` (program rozwija je sam, bo na Windows nie robi tego powłoka; pliki filtrowane przez `std::ranges`). Każdy plik
+jest wywoływany z ustawieniami z `--preset`, a bez niego z własnego pliku `.rawdev.json` obok zdjęcia albo z domyślnymi;
+`--wb` nadpisuje balans bieli. Zapis gotowego pliku idzie w tle, równolegle z wywoływaniem następnego. Plik, którego nie
+da się wczytać, jest pomijany z komunikatem; kod wyjścia: 0 wszystko się udało, 2 część się nie udała, 1 nic się nie
+udało. Na Windows program startuje przez `wmain`, więc ścieżki z polskimi znakami działają.
+
+Format wyjściowy: `--format jpg|png|tif` (lub rozszerzenie przy `-o`): JPEG 8 bit (jakość `--quality`), PNG 16 bit,
+TIFF 16 bit (deflate), zawsze z profilem ICC sRGB. Balans bieli (`--wb`): `camera` (domyślnie), `daylight`, mnożniki
+`R,G,B` albo temperatura `5500K[:odcień]`. Orientacja z aparatu jest zawsze stosowana.
+
+## Ustawienia, presety, cofanie (etap 9)
+
+* Ustawienia każdego zdjęcia są zapisywane w pliku `zdjecie.cr3.rawdev.json` obok niego (nlohmann/json) po każdej
+  zmianie i wczytywane automatycznie przy ponownym otwarciu. Uszkodzony plik ustawień daje komunikat
+  (`std::expected` z błędem), a zdjęcie otwiera się z ustawieniami domyślnymi.
+* Preset to ten sam JSON zapisany w dowolnym pliku: w oknie sekcja *Preset* (*Load preset* / *Save preset*), w wierszu
+  poleceń `--preset`.
+* Cofanie i ponawianie: *Edit → Undo/Redo* albo Ctrl+Z / Ctrl+Y. Historia przechowuje zmiany grup parametrów
+  (ekspozycja, balans bieli, ton, szczegóły) jako `std::variant`; jeden krok to jedno puszczenie suwaka.
 
 ## Okno programu (etap 5)
 
@@ -102,8 +118,8 @@ Sony, Nikon, Canon, iPhone Bayer i ProRAW); próg w teście to 60 dB i średnia 
 | Linux | GCC 14 lub Clang 19 (z `clang-scan-deps-19`) | CMake ≥ 3.28, Ninja ≥ 1.11, vcpkg |
 | macOS | LLVM z Homebrew (nie Apple Clang) | CMake ≥ 3.28, Ninja, vcpkg |
 
-Zależności (LibRaw, libjpeg-turbo, libpng, libtiff, Boost.Signals2, GLFW, Dear ImGui, GoogleTest, Google Benchmark
-i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
+Zależności (LibRaw, libjpeg-turbo, libpng, libtiff, Boost.Signals2, Boost.Program_options, nlohmann/json, GLFW,
+Dear ImGui, GoogleTest, Google Benchmark i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
 przypięte przez `builtin-baseline`). CLion ma wbudowane CMake i Ninja, więc w nim wystarczy kompilator i vcpkg.
 
 ### vcpkg (jednorazowo)
@@ -229,7 +245,9 @@ src/
   io/        moduł rawdev.io: wczytywanie RAW (LibRaw), eksport JPEG/PNG16/TIFF16 z profilem ICC, później JSON
   pipeline/  moduł rawdev.pipeline: etapy potoku (czerń, balans bieli, demozaikowanie, kolor, gamma, orientacja)
   ui/        okno: GLFW + OpenGL 3.3 + Dear ImGui (app.cpp) i testowalna logika (moduł rawdev.ui)
-  cli/       moduł rawdev.cli: prosty parser argumentów (pełne CLI w kolejnym etapie)
+  cli/       moduł rawdev.cli: opcje wiersza poleceń (Boost.Program_options)
+  batch/     tryb wsadowy: rozwijanie wejść, równoległy eksport
+  settings/  ustawienia w JSON (pliki obok zdjęć, presety)
   main.cpp
 tests/       testy GoogleTest
 bench/       benchmark Google Benchmark (1..N wątków)
@@ -256,6 +274,9 @@ docs/        dokumentacja, w tym OGRANICZENIA.md
 | `std::views` + `std::ranges::to`: lista kafelków siatki | [src/engine/engine.cpp](src/engine/engine.cpp) |
 | Boost.Signals2: unieważnianie cache etapów | [src/engine/invalidation_signal.cpp](src/engine/invalidation_signal.cpp) |
 | Koncept `PipelineStage` dla etapów potoku | [src/pipeline/pipeline.cppm:56](src/pipeline/pipeline.cppm#L56) |
+| `std::variant`: historia undo/redo (zmiany grup parametrów) | [src/ui/ui.cppm](src/ui/ui.cppm), [src/ui/ui.cpp](src/ui/ui.cpp) |
+| `std::ranges`/`std::views`: wybór plików wejściowych trybu wsadowego | [src/batch/batch.cpp](src/batch/batch.cpp) |
+| `std::expected`: błędy plików ustawień JSON | [src/settings/include/rawdev/settings/settings_file.hpp](src/settings/include/rawdev/settings/settings_file.hpp) |
 | `std::variant` + `std::visit`: tryby balansu bieli | [src/pipeline/pipeline.cppm:190](src/pipeline/pipeline.cppm#L190), [src/pipeline/develop.cpp:89](src/pipeline/develop.cpp#L89) |
 | `constexpr`: LUT gamma sRGB i macierze Rec.2020/sRGB liczone w czasie kompilacji | [src/pipeline/gamma.cppm:113](src/pipeline/gamma.cppm#L113), [src/pipeline/color.cppm:30](src/pipeline/color.cppm#L30) |
 | `std::ranges` (algorytmy) | [src/io/raw_loader.cpp:132](src/io/raw_loader.cpp#L132), [src/io/tiff_scan.cpp:92](src/io/tiff_scan.cpp#L92) |

@@ -1,0 +1,126 @@
+// Stage 9: settings JSON round trip, batch development with a broken file,
+// and a file name with Polish characters.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+#include "support/test_data.hpp"
+
+// These headers import the pipeline modules: after every other #include.
+#include "rawdev/batch/batch.hpp"
+#include "rawdev/settings/settings_file.hpp"
+
+import rawdev.io;
+import rawdev.pipeline;
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace pl = rawdev::pipeline;
+
+[[nodiscard]] fs::path fresh_dir(const char* name) {
+  const fs::path dir = fs::temp_directory_path() / name;
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  return dir;
+}
+
+TEST(SettingsFile, RoundTripsThroughJsonAndRejectsBadFiles) {
+  pl::DevelopSettings settings{.white_balance = pl::TemperatureWhiteBalance{.kelvin = 4300.0, .tint = -12.0},
+                               .exposure_ev = 0.7,
+                               .contrast = 1.25,
+                               .highlight_recovery = true,
+                               .shadows = 0.4,
+                               .highlights = -0.3,
+                               .saturation = 1.2,
+                               .denoise = 0.5,
+                               .sharpen_amount = 0.8,
+                               .sharpen_radius = 1.5,
+                               .remove_hot_pixels = false};
+  const fs::path dir = fresh_dir("rawdev_settings_test");
+  const fs::path sidecar = rawdev::settings::sidecar_path(dir / "photo.cr3");
+  EXPECT_EQ(sidecar.filename(), "photo.cr3.rawdev.json");
+  ASSERT_TRUE(rawdev::settings::save(sidecar, settings).has_value());
+
+  const auto loaded = rawdev::settings::load(sidecar);
+  ASSERT_TRUE(loaded.has_value()) << loaded.error().message;
+  const auto& wb = std::get<pl::TemperatureWhiteBalance>(loaded->white_balance);
+  EXPECT_DOUBLE_EQ(wb.kelvin, 4300.0);
+  EXPECT_DOUBLE_EQ(wb.tint, -12.0);
+  EXPECT_DOUBLE_EQ(loaded->exposure_ev, 0.7);
+  EXPECT_DOUBLE_EQ(loaded->contrast, 1.25);
+  EXPECT_TRUE(loaded->highlight_recovery);
+  EXPECT_DOUBLE_EQ(loaded->shadows, 0.4);
+  EXPECT_DOUBLE_EQ(loaded->highlights, -0.3);
+  EXPECT_DOUBLE_EQ(loaded->saturation, 1.2);
+  EXPECT_DOUBLE_EQ(loaded->denoise, 0.5);
+  EXPECT_DOUBLE_EQ(loaded->sharpen_amount, 0.8);
+  EXPECT_DOUBLE_EQ(loaded->sharpen_radius, 1.5);
+  EXPECT_FALSE(loaded->remove_hot_pixels);
+
+  // Broken files are errors in std::expected, not crashes.
+  EXPECT_EQ(rawdev::settings::from_json("{ not json").error().code, rawdev::settings::SettingsErrorCode::Syntax);
+  EXPECT_EQ(rawdev::settings::from_json(R"({"exposure_ev": "bright"})").error().code,
+            rawdev::settings::SettingsErrorCode::InvalidValue);
+  EXPECT_EQ(rawdev::settings::from_json(R"({"white_balance": {"mode": "magic"}})").error().code,
+            rawdev::settings::SettingsErrorCode::InvalidValue);
+  EXPECT_EQ(rawdev::settings::load(dir / "missing.json").error().code, rawdev::settings::SettingsErrorCode::Io);
+  fs::remove_all(dir);
+}
+
+TEST(Batch, SkipsABrokenFileAndExportsTheOthers) {
+  const auto sample = rawdev::test::sample("panasonic_dmc-lx7.rw2");
+  RAWDEV_REQUIRE_SAMPLE(sample);
+  const fs::path dir = fresh_dir("rawdev_batch_test");
+  fs::copy_file(sample, dir / "good.rw2");
+  std::ofstream{dir / "broken.rw2", std::ios::binary} << "this is not a raw file";
+
+  // A pattern, as the shell does not expand it on Windows.
+  const std::vector<std::string> arguments{(dir / "*.RW2").string()};
+  const auto inputs = rawdev::batch::collect_inputs(arguments);
+  ASSERT_EQ(inputs.files.size(), 2U);
+
+  rawdev::batch::BatchJob job;
+  job.files = inputs.files;
+  job.out_dir = dir / "out";
+  std::vector<std::string> log;
+  const auto report = rawdev::batch::run_batch(job, [&log](std::string_view line) { log.emplace_back(line); });
+  EXPECT_EQ(report.succeeded, 1U);
+  EXPECT_EQ(report.failed, 1U);
+  EXPECT_EQ(report.exit_code(), 2);  // partial failure
+  EXPECT_TRUE(fs::exists(dir / "out" / "good.jpg"));
+  EXPECT_FALSE(fs::exists(dir / "out" / "broken.jpg"));
+  EXPECT_TRUE(std::ranges::any_of(log, [](const std::string& line) { return line.starts_with("skipped"); }));
+  fs::remove_all(dir);
+}
+
+TEST(Batch, FindsFilesWithPolishCharacters) {
+  const fs::path dir = fresh_dir("rawdev_polish_test");
+  const fs::path photo = dir / fs::path{u8"zdjęcie_źródłowe.dng"};
+  std::ofstream{photo, std::ios::binary} << "x";
+  // Arguments reach the program as UTF-8 (wmain converts them on Windows).
+  const std::u8string utf8 = photo.u8string();
+  const std::vector<std::string> arguments{std::string{utf8.begin(), utf8.end()}};
+  const auto inputs = rawdev::batch::collect_inputs(arguments);
+  ASSERT_EQ(inputs.files.size(), 1U);
+  EXPECT_EQ(inputs.files.front(), photo);
+  EXPECT_TRUE(fs::exists(inputs.files.front()));
+  EXPECT_TRUE(rawdev::batch::matches_pattern("ZDJĘCIE_1.DNG", "zdj*.dng"));
+  fs::remove_all(dir);
+}
+
+}  // namespace

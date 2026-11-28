@@ -26,4 +26,4 @@ target_sources(
 target_compile_features(rawdev_gui PUBLIC cxx_std_23)
 target_link_libraries(
   rawdev_gui
-  PRIVATE rawdev::ui rawdev::engine imgui::imgui glfw OpenGL::GL rawdev::options)
+  PRIVATE rawdev::ui rawdev::engine rawdev::settings imgui::imgui glfw OpenGL::GL rawdev::options)

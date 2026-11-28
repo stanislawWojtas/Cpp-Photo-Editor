@@ -1,22 +1,28 @@
 // RawDev entry point.
 //
-// Without arguments: prints the build information and exercises the core
-// module (C++20 module + mdspan) and the engine (jthread cancellation).
-// With a file argument: prints its RAW metadata; with -o it develops the file
-// and exports the result (see rawdev::cli::usage()).
-// Later stages start the GUI without arguments and the batch CLI with them.
+// Without arguments: the window. With arguments: the command line (see
+// rawdev::cli::usage()): --info, --build-info, or batch development of
+// files, folders and *.dng patterns.
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <expected>
 #include <filesystem>
+#include <functional>
 #include <iomanip>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -24,9 +30,12 @@
 #include "rawdev/engine/thread_pool.hpp"
 #include "rawdev/ui/app.hpp"
 
-// engine.hpp imports the pipeline modules: it comes after every other
-// #include (GCC 14 cannot merge headers included after an import).
+// These headers import the pipeline modules: they come after every other
+// #include, and the standard headers they use are included above (GCC 14
+// cannot merge headers first included after an import).
+#include "rawdev/batch/batch.hpp"
 #include "rawdev/engine/engine.hpp"
+#include "rawdev/settings/settings_file.hpp"
 
 import rawdev.core;
 import rawdev.io;
@@ -64,35 +73,47 @@ int print_raw_info(const std::filesystem::path& path) {
   return EXIT_SUCCESS;
 }
 
-int develop(const rawdev::cli::Options& options) {
-  const auto raw = rawdev::io::load_raw(std::filesystem::path{options.input});
-  if (!raw) {
-    std::cerr << "rawdev: " << raw.error().message << '\n';
-    return EXIT_FAILURE;
+[[nodiscard]] std::filesystem::path from_utf8(const std::string& text) {
+  return std::filesystem::path{std::u8string{text.begin(), text.end()}};
+}
+
+int run_batch(const rawdev::cli::Options& options) {
+  const auto inputs = rawdev::batch::collect_inputs(options.inputs);
+  for (const auto& error : inputs.errors) {
+    std::cerr << "rawdev: " << error << '\n';
   }
-  rawdev::engine::ThreadPool pool;
-  const auto image = rawdev::engine::develop_tiled(*raw, {.white_balance = options.white_balance}, pool);
-  if (!image) {
-    std::cerr << "rawdev: " << image.error().message << '\n';
-    return EXIT_FAILURE;
+  rawdev::batch::BatchJob job;
+  job.files = inputs.files;
+  job.export_options = options.export_options;
+  job.white_balance = options.white_balance;
+  job.threads = options.threads;
+  if (!options.out_dir.empty()) {
+    job.out_dir = from_utf8(options.out_dir);
   }
-  if (const auto written =
-          rawdev::io::export_image(*image, std::filesystem::path{options.output}, options.export_options);
-      !written) {
-    std::cerr << "rawdev: " << written.error().message << '\n';
-    return EXIT_FAILURE;
+  if (!options.output.empty()) {
+    job.single_output = from_utf8(options.output);
   }
-  std::cout << "wrote " << options.output << " (" << image->width() << " x " << image->height() << ")\n";
-  return EXIT_SUCCESS;
+  if (!options.preset.empty()) {
+    auto preset = rawdev::settings::load(from_utf8(options.preset));
+    if (!preset) {
+      std::cerr << "rawdev: " << preset.error().message << '\n';
+      return EXIT_FAILURE;
+    }
+    job.preset = *preset;
+  }
+  const auto report = rawdev::batch::run_batch(job, [](std::string_view line) { std::cout << line << '\n'; });
+  const std::size_t failed = report.failed + inputs.errors.size();
+  std::cout << report.succeeded << " developed, " << failed << " failed\n";
+  if (failed == 0) {
+    return EXIT_SUCCESS;
+  }
+  return report.succeeded == 0 ? EXIT_FAILURE : 2;
 }
 
 int print_build_info();
 
-int run(std::span<char* const> argv) {
-  std::vector<std::string_view> args;
-  for (std::size_t i = 1; i < argv.size(); ++i) {
-    args.emplace_back(argv[i]);
-  }
+/// Arguments as UTF-8 strings (without the program name).
+int run(const std::vector<std::string>& args) {
   const auto options = rawdev::cli::parse_arguments(args);
   if (!options) {
     std::cerr << "rawdev: " << options.error() << '\n';
@@ -106,9 +127,9 @@ int run(std::span<char* const> argv) {
       std::cout << "rawdev " << rawdev::core::version() << '\n';
       return EXIT_SUCCESS;
     case rawdev::cli::Mode::Info:
-      return print_raw_info(std::filesystem::path{options->input});
-    case rawdev::cli::Mode::Develop:
-      return develop(*options);
+      return print_raw_info(from_utf8(options->inputs.front()));
+    case rawdev::cli::Mode::Batch:
+      return run_batch(*options);
     case rawdev::cli::Mode::BuildInfo:
       return print_build_info();
     case rawdev::cli::Mode::Gui:
@@ -143,11 +164,31 @@ int print_build_info() {
 
 }  // namespace
 
-int main(int argc, char* argv[]) {
+#if defined(_WIN32)
+// Windows passes arguments in the ANSI code page to main(); wmain() gets
+// them as UTF-16, so file names with Polish (or any) characters survive.
+int wmain(int argc, wchar_t* argv[]) {
   try {
-    return run(std::span<char* const>{argv, static_cast<std::size_t>(argc)});
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) {
+      const std::u8string text = std::filesystem::path{argv[i]}.u8string();
+      args.emplace_back(text.begin(), text.end());
+    }
+    return run(args);
   } catch (const std::exception& error) {
     std::cerr << "rawdev: " << error.what() << '\n';
     return EXIT_FAILURE;
   }
 }
+#else
+int main(int argc, char* argv[]) {
+  try {
+    // Arguments are UTF-8 on Linux and macOS.
+    const std::vector<std::string> args(argv + 1, argv + argc);
+    return run(args);
+  } catch (const std::exception& error) {
+    std::cerr << "rawdev: " << error.what() << '\n';
+    return EXIT_FAILURE;
+  }
+}
+#endif

@@ -7,6 +7,7 @@
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
   "dependencies": [
     "benchmark",
+    "boost-program-options",
     "boost-signals2",
     "glfw3",
     "gtest",
@@ -21,6 +22,7 @@
       "features": ["dng-lossy"]
     },
     "mdspan",
+    "nlohmann-json",
     {
       "name": "tiff",
       "default-features": false,

@@ -16,12 +16,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -38,6 +40,7 @@
 // engine.hpp imports the pipeline modules: it comes after every other
 // #include (GCC 14 cannot merge headers included after an import).
 #include "rawdev/engine/engine.hpp"
+#include "rawdev/settings/settings_file.hpp"
 
 import rawdev.core;
 import rawdev.io;
@@ -130,6 +133,11 @@ struct ExportStatus {
 
 struct App {
   std::array<char, 1024> path{};
+  std::array<char, 1024> preset_path{};
+  std::filesystem::path raw_path;  // the open photo (its sidecar is raw_path + .rawdev.json)
+  SliderState committed;           // last state recorded in the history and the sidecar
+  History history;
+  std::string settings_message;
   std::array<char, 1024> export_path{};
   std::string load_error;
   std::string camera;
@@ -171,6 +179,20 @@ void open_file(App& app) {
   }
   app.load_error.clear();
   app.render_error.clear();
+  app.raw_path = path;
+  app.history.clear();
+  // Settings saved next to the photo come back when it is opened again.
+  app.sliders = SliderState{};
+  app.settings_message.clear();
+  if (const auto sidecar = settings::sidecar_path(path); std::filesystem::exists(sidecar)) {
+    if (auto saved = settings::load(sidecar)) {
+      app.sliders = from_settings(*saved);
+      app.settings_message = "Settings restored from " + utf8(sidecar.filename());
+    } else {
+      app.settings_message = "Ignored settings file: " + saved.error().message;
+    }
+  }
+  app.committed = app.sliders;
   app.camera = loaded->metadata.camera.normalized_make + " " + loaded->metadata.camera.normalized_model + ", " +
                std::to_string(loaded->metadata.size.width) + " x " + std::to_string(loaded->metadata.size.height);
   auto preview = make_preview(*loaded, preview_max_side);
@@ -184,6 +206,41 @@ void open_file(App& app) {
   output.replace_extension(".jpg");
   copy_to(app.export_path, utf8(output));
   app.render_pending = true;
+}
+
+/// Writes the committed sliders next to the photo.
+void save_sidecar(App& app) {
+  if (app.raw == nullptr) {
+    return;
+  }
+  if (const auto saved = settings::save(settings::sidecar_path(app.raw_path), to_settings(app.committed)); !saved) {
+    app.settings_message = saved.error().message;
+  }
+}
+
+/// Records slider changes once no slider is being dragged: one history step
+/// per release, and the sidecar is updated.
+void commit_sliders(App& app) {
+  if (ImGui::IsAnyItemActive() || app.sliders == app.committed) {
+    return;
+  }
+  app.history.record(app.committed, app.sliders);
+  app.committed = app.sliders;
+  save_sidecar(app);
+}
+
+void undo(App& app) {
+  if (app.history.undo(app.sliders)) {
+    app.committed = app.sliders;
+    save_sidecar(app);
+  }
+}
+
+void redo(App& app) {
+  if (app.history.redo(app.sliders)) {
+    app.committed = app.sliders;
+    save_sidecar(app);
+  }
 }
 
 void upload_texture(App& app, const pipeline::RgbImage& image) {
@@ -271,7 +328,11 @@ void draw_help(App& app) {
         "The preview is a reduced copy rendered on all CPU cores; the time of the last render "
         "and the RGB histogram are shown on the left.");
     ImGui::TextWrapped("Sample RAW files (CC0): https://raw.pixls.us");
-    ImGui::TextWrapped("Command line: rawdev --help");
+    ImGui::TextWrapped(
+        "Settings are saved next to the photo (photo.ext.rawdev.json) and restored when it is "
+        "opened again. Edit > Undo/Redo or Ctrl+Z / Ctrl+Y step through slider changes. A preset is the "
+        "same JSON saved to any file; load it for another photo or pass it to the command line.");
+    ImGui::TextWrapped("Command line: rawdev --preset look.json --out ./jpg ./photos/*.dng (see rawdev --help)");
   }
   ImGui::End();
 }
@@ -348,6 +409,30 @@ void draw_controls(App& app) {
     ImGui::TextWrapped("Error: %s", app.render_error.c_str());
   }
   draw_histogram(app);
+
+  ImGui::SeparatorText("Preset");
+  ImGui::SetNextItemWidth(-1.0F);
+  ImGui::InputText("##preset", app.preset_path.data(), app.preset_path.size());
+  ImGui::BeginDisabled(app.raw == nullptr);
+  if (ImGui::Button("Load preset")) {
+    const std::filesystem::path preset{std::u8string{reinterpret_cast<const char8_t*>(app.preset_path.data())}};
+    if (auto loaded = settings::load(preset)) {
+      app.sliders = from_settings(*loaded);
+      app.settings_message = "Preset loaded";
+    } else {
+      app.settings_message = loaded.error().message;
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Save preset")) {
+    const std::filesystem::path preset{std::u8string{reinterpret_cast<const char8_t*>(app.preset_path.data())}};
+    const auto saved = settings::save(preset, to_settings(app.sliders));
+    app.settings_message = saved ? "Preset saved" : saved.error().message;
+  }
+  ImGui::EndDisabled();
+  if (!app.settings_message.empty()) {
+    ImGui::TextWrapped("%s", app.settings_message.c_str());
+  }
 
   ImGui::SeparatorText("Export");
   ImGui::SetNextItemWidth(-1.0F);
@@ -459,6 +544,15 @@ int run_gui() {
                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_MenuBar |
                        ImGuiWindowFlags_NoBringToFrontOnFocus);
       if (ImGui::BeginMenuBar()) {
+        if (ImGui::BeginMenu("Edit")) {
+          if (ImGui::MenuItem("Undo", "Ctrl+Z", false, app.history.can_undo())) {
+            undo(app);
+          }
+          if (ImGui::MenuItem("Redo", "Ctrl+Y", false, app.history.can_redo())) {
+            redo(app);
+          }
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Help")) {
           app.show_help = true;
         }
@@ -467,6 +561,15 @@ int run_gui() {
       draw_controls(app);
       draw_preview(app);
       ImGui::End();
+      commit_sliders(app);
+      if (!ImGui::GetIO().WantTextInput) {
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
+          undo(app);
+        }
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) {
+          redo(app);
+        }
+      }
       draw_help(app);
 
       ImGui::Render();
