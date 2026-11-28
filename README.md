@@ -243,3 +243,17 @@ przenosić wymagań LGPL na kod projektu, LibRaw jest zawsze linkowana dynamiczn
 (`cmake/triplets/`), które budują dynamicznie tylko LibRaw. LibRaw służy wyłącznie do odczytu pliku i metadanych.
 Pozostałe biblioteki (libjpeg-turbo, libpng, libtiff, Boost, nlohmann/json, GLFW, Dear ImGui) mają licencje
 pozwalające na linkowanie statyczne.
+
+## AI policy
+
+> [!WARNING]
+> Przy pracy nad RawDev używaliśmy autorskiego systemu agentowego opartego na **Claude Code**. Pomagał przy **kodzie, testach, dokumentacji, przeglądzie zmian i debugowaniu**. Nie pisał gotowej aplikacji: pomysł, architektura i plan są nasze, a system bazował na naszym opisie i wejściu.
+
+Praca szła funkcja po funkcji:
+
+1. Opisujemy system i dzielimy go na kolejne funkcje do zrobienia.
+2. Dla danej funkcji system, na podstawie reszty kodu i ogólnego planu, pomaga ją zaimplementować.
+3. Dopisuje do niej testy i dokumentację.
+
+Każdy krok jest mały i sprawdzany, zanim przejdziemy do następnego. Dzięki temu aplikacja powstała szybko,
+a jednocześnie w sposób kontrolowany i w miarę bezpieczny.
