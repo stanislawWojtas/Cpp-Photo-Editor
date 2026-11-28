@@ -3,6 +3,7 @@
 module;
 
 #include <cstddef>
+#include <expected>
 #include <span>
 #include <stdexcept>
 
@@ -13,7 +14,8 @@ module rawdev.core;
 namespace rawdev::core {
 
 ImageView make_view(std::span<float> buffer, std::size_t height, std::size_t width) {
-  if (buffer.size() != height * width) {
+  const auto count = checked_element_count(width, height, 1);
+  if (!count || buffer.size() != *count) {
     throw std::invalid_argument("make_view: buffer size does not match height * width");
   }
   return ImageView{buffer.data(), height, width};

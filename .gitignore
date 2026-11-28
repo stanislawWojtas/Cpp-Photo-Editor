@@ -18,3 +18,6 @@ CMakeUserPresets.json
 # OS
 .DS_Store
 Thumbs.db
+
+# RAW samples downloaded by scripts/fetch_test_data.cmake (never committed)
+/testdata/

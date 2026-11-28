@@ -10,10 +10,12 @@ samodzielnie i przyspieszamy wielowątkowo. Interfejs powstanie w Dear ImGui, a 
 
 | Etap | Zakres | Stan |
 |---|---|---|
-| 1 | Szkielet repozytorium, CMake + vcpkg, CI na Windows/Linux/macOS, prototyp modułów C++20, `std::mdspan` i `std::jthread` | gotowe, w review |
-| 2+ | `Image<T, N>`, LibRaw, potok przetwarzania, GUI, CLI, benchmarki | zaplanowane |
+| 1 | Szkielet repozytorium, CMake + vcpkg, CI na Windows/Linux/macOS, prototyp modułów C++20, `std::mdspan` i `std::jthread` | gotowe |
+| 2 | `Image<T, N>`, wczytywanie RAW przez LibRaw z błędami w `std::expected`, metadane, Bayer vs ProRAW | w review |
+| 3+ | potok przetwarzania, GUI, CLI, benchmarki | zaplanowane |
 
-Na tym etapie program `rawdev` wypisuje tylko informacje o buildzie i uruchamia prototyp (`rawdev --help`).
+Program `rawdev` bez argumentów wypisuje informacje o buildzie, a z plikiem RAW (`rawdev zdjecie.cr3`) wczytuje go i
+wypisuje metadane: aparat, wymiary, wzór CFA, poziomy czerni i bieli, balans bieli i orientację.
 
 ## Wymagania
 
@@ -23,7 +25,7 @@ Na tym etapie program `rawdev` wypisuje tylko informacje o buildzie i uruchamia 
 | Linux | GCC 14 lub Clang 18 (z `clang-scan-deps-18`) | CMake ≥ 3.28, Ninja ≥ 1.11, vcpkg |
 | macOS | LLVM z Homebrew (nie Apple Clang) | CMake ≥ 3.28, Ninja, vcpkg |
 
-Zależności (na razie GoogleTest i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
+Zależności (LibRaw, GoogleTest i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
 przypięte przez `builtin-baseline`). CLion ma wbudowane CMake i Ninja, więc w nim wystarczy kompilator i vcpkg.
 
 ### vcpkg (jednorazowo)
@@ -83,9 +85,25 @@ ctest --preset linux-gcc-debug
 
 ## Testy
 
-Testy jednostkowe są napisane w GoogleTest i uruchamiane przez `ctest` (krok `test` w presetach workflow). Obecnie
-sprawdzają prototyp: import modułu `rawdev.core`, widok 2D `mdspan` na buforze `float` oraz anulowanie zadania
-`std::jthread` przez `std::stop_token`.
+Testy jednostkowe są napisane w GoogleTest i uruchamiane przez `ctest` (krok `test` w presetach workflow). Sprawdzają
+moduł `rawdev.core` (`Image<T, N>`, widoki `mdspan`, ochronę przed przepełnieniem rozmiaru, macierze 3×3), anulowanie
+zadań `std::jthread` oraz wczytywanie RAW: brak pliku, plik z losowych bajtów, obcięty plik i DNG z JPEG XL zwracają
+właściwy `LoadError`, a poprawne pliki dają metadane zgodne z tym, co raportuje LibRaw.
+
+### Pliki testowe RAW
+
+Testy na prawdziwych zdjęciach używają próbek z [raw.pixls.us](https://raw.pixls.us) (licencja CC0). Pliki nie
+trafiają do repozytorium: skrypt pobiera je do katalogu `testdata/raw/` (ignorowanego przez git) i sprawdza ich SHA-256.
+Działa tak samo na Windows, Linux i macOS:
+
+```bash
+cmake -P scripts/fetch_test_data.cmake                          # zestaw CI (~75 MB)
+cmake -DRAWDEV_SAMPLE_SET=full -P scripts/fetch_test_data.cmake  # dodatkowe aparaty
+```
+
+Zestaw CI: Panasonic RW2, Canon CR3, Sony ARW, iPhone XS DNG (Bayer), iPhone 12 Pro (Apple ProRAW) i Fujifilm X-S10
+(X-Trans). Bez pobranych plików testy na próbkach są pomijane (`SKIPPED`); w CI zmienna `RAWDEV_REQUIRE_TEST_DATA=1`
+zamienia brak pliku w błąd. Inny katalog z próbkami można wskazać zmienną `RAWDEV_TEST_DATA_DIR`.
 
 ## Styl kodu
 
@@ -98,16 +116,17 @@ sprawdzają prototyp: import modułu `rawdev.core`, widok 2D `mdspan` na buforze
 
 ```
 src/
-  core/      moduł rawdev.core: widoki mdspan, później Image<T, N>, kafelki, LUT-y
+  core/      moduł rawdev.core: Image<T, N>, widoki mdspan, macierze 3x3, później kafelki i LUT-y
   engine/    wątki i anulowanie renderów (std::jthread), później cache etapów i profiler
-  io/        wczytywanie RAW (LibRaw), eksport, JSON (etap 2+)
+  io/        moduł rawdev.io: wczytywanie RAW (LibRaw) do std::expected, później eksport i JSON
   pipeline/  etapy potoku przetwarzania (kolejne etapy)
   ui/        Dear ImGui (kolejne etapy)
   cli/       tryb wsadowy i --help (kolejne etapy)
   main.cpp
 tests/       testy GoogleTest
 bench/       benchmarki Google Benchmark (kolejne etapy)
-cmake/       moduły CMake (flagi kompilatora, wybór implementacji mdspan)
+cmake/       moduły CMake (flagi kompilatora, wybór implementacji mdspan), triplety vcpkg
+scripts/     pobieranie plików testowych RAW
 docs/        dokumentacja, w tym OGRANICZENIA.md
 ```
 
@@ -127,4 +146,11 @@ Ograniczenia platform i kompilatorów oraz przyjęte obejścia: [docs/OGRANICZEN
 
 ## Licencja
 
-MIT, zobacz [LICENSE](LICENSE).
+Kod RawDev: MIT, zobacz [LICENSE](LICENSE).
+
+RawDev korzysta z biblioteki [LibRaw](https://www.libraw.org) (licencja LGPL-2.1 lub CDDL-1.0, do wyboru). Żeby nie
+przenosić wymagań LGPL na kod projektu, LibRaw jest zawsze linkowana **dynamicznie**: na Windows jako DLL
+(`raw_r.dll` obok `rawdev.exe`), na Linux i macOS jako biblioteka współdzielona dzięki własnym tripletom vcpkg
+(`cmake/triplets/x64-linux-rawdev.cmake`, `cmake/triplets/arm64-osx-rawdev.cmake`), które budują dynamicznie tylko
+LibRaw. Użytkownik może więc podmienić bibliotekę na własną wersję. LibRaw służy wyłącznie do odczytu pliku
+i metadanych; całą obróbkę obrazu RawDev wykonuje własnym kodem.

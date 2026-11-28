@@ -55,6 +55,8 @@ jobs:
 
     env:
       VCPKG_DISABLE_METRICS: "1"
+      # Missing RAW samples fail the tests instead of skipping them.
+      RAWDEV_REQUIRE_TEST_DATA: "1"
 
     steps:
       - uses: actions/checkout@v7
@@ -118,7 +120,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/vcpkg-bincache
-          key: vcpkg-${{ matrix.preset }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-${{ matrix.preset }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*.cmake') }}
           restore-keys: |
             vcpkg-${{ matrix.preset }}-${{ env.VCPKG_COMMIT }}-
             vcpkg-${{ matrix.preset }}-
@@ -141,6 +143,16 @@ jobs:
             "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
           fi
 
+      - name: Restore RAW test samples
+        uses: actions/cache@v6
+        with:
+          path: testdata/raw
+          key: raw-samples-${{ hashFiles('scripts/fetch_test_data.cmake') }}
+          enableCrossOsArchive: true
+
+      - name: Download RAW test samples (raw.pixls.us)
+        run: cmake -P scripts/fetch_test_data.cmake
+
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DRAWDEV_WARNINGS_AS_ERRORS=ON
 
@@ -157,6 +169,10 @@ jobs:
           ./build/${{ matrix.preset }}/src/rawdev | tee rawdev.out
           backend=$(grep "mdspan backend" rawdev.out | awk -F': ' '{print $2}')
           echo "**${{ matrix.name }}**: mdspan backend = \`${backend}\`" >> "$GITHUB_STEP_SUMMARY"
+          ./build/${{ matrix.preset }}/src/rawdev testdata/raw/sony_ilce-7s.arw
+          if ./build/${{ matrix.preset }}/src/rawdev testdata/raw/missing.arw; then
+            echo "rawdev must fail for a missing file" && exit 1
+          fi
 
       - name: Upload test logs on failure
         if: failure()

@@ -1,8 +1,7 @@
 // Primary module interface of rawdev.core.
 //
-// Stage 1 prototype: proves that C++20 modules build on every supported
-// toolchain and that a 2D mdspan view can be exported through a module.
-// Image<T, N> and the real buffer types arrive in stage 2.
+// Re-exports the image buffer (:image) and 3x3 matrix (:matrix) partitions
+// and keeps the stage 1 helpers for single float planes.
 
 module;
 
@@ -13,6 +12,9 @@ module;
 #include "rawdev/core/mdspan.hpp"
 
 export module rawdev.core;
+
+export import :image;
+export import :matrix;
 
 export namespace rawdev::core {
 
@@ -34,7 +36,8 @@ using ImageView = rawdev::md::mdspan<float, rawdev::md::dextents<std::size_t, 2>
 using ConstImageView = rawdev::md::mdspan<const float, rawdev::md::dextents<std::size_t, 2>>;
 
 /// Wraps a contiguous buffer of height * width floats as a 2D view.
-/// Precondition: buffer.size() == height * width.
+/// Throws std::invalid_argument if buffer.size() != height * width or the
+/// product overflows std::size_t.
 [[nodiscard]] ImageView make_view(std::span<float> buffer, std::size_t height, std::size_t width);
 
 /// Writes value * (row + column) into every element; handy for tests.
