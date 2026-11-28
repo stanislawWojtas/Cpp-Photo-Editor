@@ -43,7 +43,9 @@ jobs:
       fail-fast: false
       matrix:
         # The env context is not available here, so both lists are inline.
-        include: ${{ fromJSON(inputs.full && '[{"name": "Windows MSVC (Debug)", "os": "windows-2022", "preset": "windows-msvc-debug"}, {"name": "Windows MSVC (Release)", "os": "windows-2022", "preset": "windows-msvc-release"}, {"name": "Linux GCC 14 (Debug)", "os": "ubuntu-24.04", "preset": "linux-gcc-debug"}, {"name": "Linux Clang 19 (Debug)", "os": "ubuntu-24.04", "preset": "linux-clang-debug"}, {"name": "Linux Clang 19 ASan + UBSan", "os": "ubuntu-24.04", "preset": "linux-clang-asan"}, {"name": "macOS Homebrew LLVM (Debug)", "os": "macos-15", "preset": "macos-llvm-debug"}]' || '[{"name": "Windows MSVC (Release)", "os": "windows-2022", "preset": "windows-msvc-release"}, {"name": "Linux GCC 14 (Debug)", "os": "ubuntu-24.04", "preset": "linux-gcc-debug"}]') }}
+        # Folded scalar: the JSON contains ": ", which a plain YAML value cannot.
+        include: >-
+          ${{ fromJSON(inputs.full && '[{"name": "Windows MSVC (Debug)", "os": "windows-2022", "preset": "windows-msvc-debug"}, {"name": "Windows MSVC (Release)", "os": "windows-2022", "preset": "windows-msvc-release"}, {"name": "Linux GCC 14 (Debug)", "os": "ubuntu-24.04", "preset": "linux-gcc-debug"}, {"name": "Linux Clang 19 (Debug)", "os": "ubuntu-24.04", "preset": "linux-clang-debug"}, {"name": "Linux Clang 19 ASan + UBSan", "os": "ubuntu-24.04", "preset": "linux-clang-asan"}, {"name": "macOS Homebrew LLVM (Debug)", "os": "macos-15", "preset": "macos-llvm-debug"}]' || '[{"name": "Windows MSVC (Release)", "os": "windows-2022", "preset": "windows-msvc-release"}, {"name": "Linux GCC 14 (Debug)", "os": "ubuntu-24.04", "preset": "linux-gcc-debug"}]') }}
 
     env:
       VCPKG_DISABLE_METRICS: "1"
