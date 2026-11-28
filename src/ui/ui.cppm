@@ -44,8 +44,20 @@ struct SliderState {
   float sharpen = 0.0F;
   float sharpen_radius = 1.0F;
 
+  // Geometry of this photo (not part of a preset or pasted settings).
+  /// Clockwise 90-degree turns, 0 .. 3.
+  int quarter_turns = 0;
+  /// Straightening in degrees, -45 .. 45, positive = clockwise.
+  float straighten = 0.0F;
+  /// Crop of the turned and straightened image, fractions.
+  pipeline::CropRect crop{};
+
   friend bool operator==(const SliderState&, const SliderState&) = default;
 };
+
+/// The look of `look` (every slider and checkbox) with the geometry of
+/// `photo`: what a preset or pasted settings do to the open photo.
+[[nodiscard]] SliderState with_look(const SliderState& photo, const SliderState& look);
 
 /// Slider ranges, shared by the GUI and the mapping.
 inline constexpr float exposure_min = -5.0F;
@@ -57,6 +69,7 @@ inline constexpr float contrast_limit = 100.0F;
 inline constexpr float tone_limit = 100.0F;
 inline constexpr float sharpen_radius_min = 0.5F;
 inline constexpr float sharpen_radius_max = 3.0F;
+inline constexpr float straighten_limit = 45.0F;
 
 /// Slider values -> pipeline settings. Out-of-range values are clamped.
 /// Contrast maps to the exponent 2^(contrast / 100): -100 -> 0.5, 0 -> 1, +100 -> 2.
@@ -98,6 +111,12 @@ struct DetailGroup {
   float sharpen_radius = 1.0F;
   friend bool operator==(const DetailGroup&, const DetailGroup&) = default;
 };
+struct GeometryGroup {
+  int quarter_turns = 0;
+  float straighten = 0.0F;
+  pipeline::CropRect crop{};
+  friend bool operator==(const GeometryGroup&, const GeometryGroup&) = default;
+};
 
 template <typename Group>
 struct Change {
@@ -106,7 +125,8 @@ struct Change {
 };
 
 /// One recorded change of one parameter group.
-using Edit = std::variant<Change<ExposureGroup>, Change<WhiteBalanceGroup>, Change<ToneGroup>, Change<DetailGroup>>;
+using Edit = std::variant<Change<ExposureGroup>, Change<WhiteBalanceGroup>, Change<ToneGroup>, Change<DetailGroup>,
+                          Change<GeometryGroup>>;
 
 /// Undo/redo history. A step is the list of groups that changed between two
 /// committed slider states (normally one group: the slider just released).

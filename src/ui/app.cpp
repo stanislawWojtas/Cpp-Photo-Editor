@@ -281,7 +281,7 @@ void paste_settings(App& app) {
     return;
   }
   if (auto pasted = settings::from_json(text)) {
-    app.sliders = from_settings(*pasted);
+    app.sliders = with_look(app.sliders, from_settings(*pasted));
     app.settings_message = "Settings pasted";
   } else {
     app.settings_message = "No RawDev settings in the clipboard: " + pasted.error().message;
@@ -499,7 +499,7 @@ void apply_preset(App& app, const std::string& name) {
     return;
   }
   if (auto loaded = settings::load(*file)) {
-    app.sliders = from_settings(*loaded);
+    app.sliders = with_look(app.sliders, from_settings(*loaded));
     app.settings_message = "Preset applied: " + name;
   } else {
     app.settings_message = loaded.error().message;
@@ -584,7 +584,7 @@ void draw_presets(App& app) {
     if (ImGui::Button("Load from file")) {
       const std::filesystem::path preset{std::u8string{reinterpret_cast<const char8_t*>(app.preset_path.data())}};
       if (auto loaded = settings::load(preset)) {
-        app.sliders = from_settings(*loaded);
+        app.sliders = with_look(app.sliders, from_settings(*loaded));
         app.settings_message = "Preset loaded";
       } else {
         app.settings_message = loaded.error().message;

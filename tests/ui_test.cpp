@@ -115,3 +115,44 @@ TEST(PreviewTexture, OneDarkChannelIsNotClipping) {
 }
 
 }  // namespace
+
+namespace {
+
+using rawdev::ui::SliderState;
+
+TEST(GeometrySliders, MapToTheDevelopSettings) {
+  const SliderState s{.quarter_turns = 5, .straighten = -60.0F, .crop = {.left = 0.1, .right = 0.6}};
+  const auto settings = rawdev::ui::to_settings(s);
+  EXPECT_EQ(settings.quarter_turns, 1);                  // 5 turns = 1 turn
+  EXPECT_DOUBLE_EQ(settings.straighten_degrees, -45.0);  // clamped to the slider
+  EXPECT_DOUBLE_EQ(settings.crop.right, 0.6);
+  EXPECT_EQ(rawdev::ui::to_settings({.quarter_turns = -1}).quarter_turns, 3);
+
+  const SliderState shaped{.quarter_turns = 2, .straighten = 3.5F, .crop = {.top = 0.25}};
+  EXPECT_TRUE(rawdev::ui::from_settings(rawdev::ui::to_settings(shaped)) == shaped);
+}
+
+TEST(GeometrySliders, PresetsAndPastedSettingsKeepTheCropOfThePhoto) {
+  const SliderState photo{.exposure_ev = 1.0F, .quarter_turns = 1, .straighten = 2.0F, .crop = {.left = 0.3}};
+  const SliderState look{.exposure_ev = -0.5F, .saturation = 40.0F};
+  const SliderState result = rawdev::ui::with_look(photo, look);
+  EXPECT_FLOAT_EQ(result.exposure_ev, -0.5F);
+  EXPECT_FLOAT_EQ(result.saturation, 40.0F);
+  EXPECT_EQ(result.quarter_turns, 1);
+  EXPECT_FLOAT_EQ(result.straighten, 2.0F);
+  EXPECT_DOUBLE_EQ(result.crop.left, 0.3);
+}
+
+TEST(GeometrySliders, UndoRestoresTheCropAndTurns) {
+  rawdev::ui::History history;
+  const SliderState before;
+  const SliderState after{.quarter_turns = 1, .crop = {.left = 0.2, .top = 0.1, .right = 0.8, .bottom = 0.9}};
+  history.record(before, after);
+  SliderState state = after;
+  ASSERT_TRUE(history.undo(state));
+  EXPECT_TRUE(state == before);
+  ASSERT_TRUE(history.redo(state));
+  EXPECT_TRUE(state == after);
+}
+
+}  // namespace

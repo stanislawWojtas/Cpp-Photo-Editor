@@ -38,7 +38,18 @@ pipeline::DevelopSettings to_settings(const SliderState& sliders) {
   settings.denoise = std::clamp(sliders.denoise, 0.0F, 100.0F) / 100.0;
   settings.sharpen_amount = std::clamp(sliders.sharpen, 0.0F, 100.0F) / 50.0;
   settings.sharpen_radius = std::clamp(sliders.sharpen_radius, sharpen_radius_min, sharpen_radius_max);
+  settings.quarter_turns = ((sliders.quarter_turns % 4) + 4) % 4;
+  settings.straighten_degrees = std::clamp(sliders.straighten, -straighten_limit, straighten_limit);
+  settings.crop = sliders.crop;
   return settings;
+}
+
+SliderState with_look(const SliderState& photo, const SliderState& look) {
+  SliderState result = look;
+  result.quarter_turns = photo.quarter_turns;
+  result.straighten = photo.straighten;
+  result.crop = photo.crop;
+  return result;
 }
 
 SliderState from_settings(const pipeline::DevelopSettings& settings) {
@@ -57,6 +68,9 @@ SliderState from_settings(const pipeline::DevelopSettings& settings) {
   s.denoise = static_cast<float>(settings.denoise * 100.0);
   s.sharpen = static_cast<float>(settings.sharpen_amount * 50.0);
   s.sharpen_radius = static_cast<float>(settings.sharpen_radius);
+  s.quarter_turns = ((settings.quarter_turns % 4) + 4) % 4;
+  s.straighten = static_cast<float>(settings.straighten_degrees);
+  s.crop = settings.crop;
   return s;
 }
 
@@ -82,6 +96,9 @@ namespace {
 [[nodiscard]] DetailGroup detail_of(const SliderState& s) {
   return {.denoise = s.denoise, .sharpen = s.sharpen, .sharpen_radius = s.sharpen_radius};
 }
+[[nodiscard]] GeometryGroup geometry_of(const SliderState& s) {
+  return {.quarter_turns = s.quarter_turns, .straighten = s.straighten, .crop = s.crop};
+}
 
 void apply(SliderState& s, const ExposureGroup& g) {
   s.exposure_ev = g.exposure_ev;
@@ -103,6 +120,11 @@ void apply(SliderState& s, const DetailGroup& g) {
   s.sharpen = g.sharpen;
   s.sharpen_radius = g.sharpen_radius;
 }
+void apply(SliderState& s, const GeometryGroup& g) {
+  s.quarter_turns = g.quarter_turns;
+  s.straighten = g.straighten;
+  s.crop = g.crop;
+}
 
 template <typename Group>
 void add_if_changed(std::vector<Edit>& step, const Group& before, const Group& after) {
@@ -119,6 +141,7 @@ void History::record(const SliderState& before, const SliderState& after) {
   add_if_changed(step, white_balance_of(before), white_balance_of(after));
   add_if_changed(step, tone_of(before), tone_of(after));
   add_if_changed(step, detail_of(before), detail_of(after));
+  add_if_changed(step, geometry_of(before), geometry_of(after));
   if (step.empty()) {
     return;
   }
