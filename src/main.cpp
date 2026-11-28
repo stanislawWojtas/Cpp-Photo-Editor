@@ -21,6 +21,11 @@
 #include <vector>
 
 #include "rawdev/engine/cancellable_task.hpp"
+#include "rawdev/engine/thread_pool.hpp"
+
+// engine.hpp imports the pipeline modules: it comes after every other
+// #include (GCC 14 cannot merge headers included after an import).
+#include "rawdev/engine/engine.hpp"
 
 import rawdev.core;
 import rawdev.io;
@@ -64,7 +69,8 @@ int develop(const rawdev::cli::Options& options) {
     std::cerr << "rawdev: " << raw.error().message << '\n';
     return EXIT_FAILURE;
   }
-  const auto image = rawdev::pipeline::develop(*raw, {.white_balance = options.white_balance});
+  rawdev::engine::ThreadPool pool;
+  const auto image = rawdev::engine::develop_tiled(*raw, {.white_balance = options.white_balance}, pool);
   if (!image) {
     std::cerr << "rawdev: " << image.error().message << '\n';
     return EXIT_FAILURE;
@@ -127,6 +133,7 @@ int print_build_info() {
             << "  mdspan backend : " << rawdev::core::mdspan_backend() << '\n'
             << "  gradient sum   : " << rawdev::core::sum(view) << '\n'
             << "  jthread cancel : " << (task.finished() ? "ok" : "failed") << '\n'
+            << "  threads        : " << rawdev::engine::ThreadPool::hardware_threads() << '\n'
             << "  LibRaw         : " << rawdev::io::libraw_version() << '\n';
   return EXIT_SUCCESS;
 }

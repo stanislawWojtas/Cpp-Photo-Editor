@@ -12,8 +12,9 @@ samodzielnie i przyspieszamy wielowątkowo. Interfejs powstanie w Dear ImGui, a 
 |---|---|---|
 | 1 | Szkielet repozytorium, CMake + vcpkg, CI na Windows/Linux/macOS, prototyp modułów C++20, `std::mdspan` i `std::jthread` | gotowe |
 | 2 | `Image<T, N>`, wczytywanie RAW przez LibRaw z błędami w `std::expected`, metadane, Bayer vs ProRAW | gotowe |
-| 3 | Potok bazowy: czerń, balans bieli, demozaikowanie bilinearne, macierz koloru do Rec.2020, gamma sRGB, orientacja, eksport JPEG/PNG16/TIFF16, proste CLI | w review |
-| 4+ | kafelki i wątki, GUI, krzywe, filtry, AHD, pełne CLI, benchmarki | zaplanowane |
+| 3 | Potok bazowy: czerń, balans bieli, demozaikowanie bilinearne, macierz koloru do Rec.2020, gamma sRGB, orientacja, eksport JPEG/PNG16/TIFF16, proste CLI | gotowe |
+| 4 | Silnik: kafelki liczone równolegle przez pulę wątków, anulowanie renderu, cache etapów (Boost.Signals2), profiler, benchmark wątków | w review |
+| 5+ | GUI, krzywe, filtry, AHD, pełne CLI | zaplanowane |
 
 ## Użycie
 
@@ -119,6 +120,33 @@ cmake --build --preset linux-gcc-debug
 ctest --preset linux-gcc-debug
 ```
 
+## Silnik (etap 4)
+
+Biblioteka `rawdev::engine` ([src/engine](src/engine)) wykonuje etapy potoku na kafelkach 256×256 równolegle:
+
+* **Pula wątków** (`ThreadPool`): stałe wątki `std::jthread`, kafelki pobierane dynamicznie ze wspólnego licznika
+  atomowego, więc szybkie rdzenie P biorą więcej kafelków niż wolniejsze E. Liczba wątków od 1 do
+  `hardware_concurrency`. Wyjątek z kafelka jest przechowywany i rzucany w wątku wywołującym.
+* **Anulowanie**: `std::stop_token` sprawdzany między kafelkami; `CancellableTask` uruchamia render na `std::jthread`
+  i przechowuje wyjątek pracy jako `std::exception_ptr` zamiast kończyć program.
+* **Fuzja operacji punktowych**: balans bieli, ekspozycja, macierz kamera → Rec.2020, Rec.2020 → sRGB i gamma w jednym
+  przejściu po kafelku (`pipeline::FusedPointStage`). Balans bieli jest za demozaikowaniem, więc wynik demozaikowania
+  nie zależy od ustawień użytkownika.
+* **Cache etapów** (`DevelopSession`): wynik każdego etapu jest przechowywany; setter parametru emituje sygnał
+  Boost.Signals2, który unieważnia jego etap i kolejne. Demozaikowanie liczy się raz na plik.
+* **Profiler**: czas każdego etapu (`std::chrono::steady_clock`) w `last_profile()`.
+
+Wynik z kafelkami jest bit w bit taki sam jak bez kafelków (test `TiledRenderTest` dla różnych rozmiarów kafelków,
+liczby wątków, orientacji i nierównych wymiarów). Benchmark (`bench/`, Release, i7-1260P, 24 Mpx, cały potok):
+
+| Wątki | Czas | Przepustowość |
+|---|---|---|
+| 1 | 816 ms | 29 Mpx/s |
+| 2 | 504 ms | 48 Mpx/s |
+| 4 | 484 ms | 50 Mpx/s |
+| 8 | 399 ms | 60 Mpx/s |
+| 16 | 259 ms | 93 Mpx/s |
+
 ## Testy
 
 Testy jednostkowe są napisane w GoogleTest i uruchamiane przez `ctest` (krok `test` w presetach workflow). Sprawdzają
@@ -156,14 +184,14 @@ zamienia brak pliku w błąd. Inny katalog z próbkami można wskazać zmienną 
 ```
 src/
   core/      moduł rawdev.core: Image<T, N>, widoki mdspan, macierze 3x3, później kafelki i LUT-y
-  engine/    wątki i anulowanie renderów (std::jthread), później cache etapów i profiler
+  engine/    silnik: pula wątków, kafelki, anulowanie, cache etapów (Boost.Signals2), profiler
   io/        moduł rawdev.io: wczytywanie RAW (LibRaw), eksport JPEG/PNG16/TIFF16 z profilem ICC, później JSON
   pipeline/  moduł rawdev.pipeline: etapy potoku (czerń, balans bieli, demozaikowanie, kolor, gamma, orientacja)
   ui/        Dear ImGui (kolejne etapy)
   cli/       moduł rawdev.cli: prosty parser argumentów (pełne CLI w kolejnym etapie)
   main.cpp
 tests/       testy GoogleTest
-bench/       benchmarki Google Benchmark (kolejne etapy)
+bench/       benchmark Google Benchmark (1..N wątków)
 cmake/       moduły CMake (flagi kompilatora, wybór implementacji mdspan), triplety vcpkg
 scripts/     pobieranie plików testowych RAW
 docs/        dokumentacja, w tym OGRANICZENIA.md
@@ -182,6 +210,10 @@ docs/        dokumentacja, w tym OGRANICZENIA.md
 | `std::expected`: rozmiar obrazu bez przepełnienia, błędy wczytywania RAW | [src/core/image.cppm:88](src/core/image.cppm#L88), [src/io/io.cppm:225](src/io/io.cppm#L225) |
 | `std::variant`: Bayer albo liniowe RGB (ProRAW) | [src/io/io.cppm:209](src/io/io.cppm#L209), użycie w [src/main.cpp:43](src/main.cpp#L43) |
 | `constexpr`: macierze 3×3 i ich odwracanie (sprawdzane `static_assert`) | [src/core/matrix.cppm:47](src/core/matrix.cppm#L47), [tests/matrix_test.cpp](tests/matrix_test.cpp) |
+| `std::jthread` + `std::stop_token`: pula wątków i anulowanie renderu między kafelkami | [src/engine/thread_pool.cpp](src/engine/thread_pool.cpp), [src/engine/engine.cpp](src/engine/engine.cpp) |
+| Koncept `TileableStage` (etapy dzielone na kafelki) | [src/pipeline/pipeline.cppm](src/pipeline/pipeline.cppm) |
+| `std::views` + `std::ranges::to`: lista kafelków siatki | [src/engine/engine.cpp](src/engine/engine.cpp) |
+| Boost.Signals2: unieważnianie cache etapów | [src/engine/invalidation_signal.cpp](src/engine/invalidation_signal.cpp) |
 | Koncept `PipelineStage` dla etapów potoku | [src/pipeline/pipeline.cppm:56](src/pipeline/pipeline.cppm#L56) |
 | `std::variant` + `std::visit`: tryby balansu bieli | [src/pipeline/pipeline.cppm:190](src/pipeline/pipeline.cppm#L190), [src/pipeline/develop.cpp:89](src/pipeline/develop.cpp#L89) |
 | `constexpr`: LUT gamma sRGB i macierze Rec.2020/sRGB liczone w czasie kompilacji | [src/pipeline/gamma.cppm:113](src/pipeline/gamma.cppm#L113), [src/pipeline/color.cppm:30](src/pipeline/color.cppm#L30) |

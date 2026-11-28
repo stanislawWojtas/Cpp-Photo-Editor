@@ -15,6 +15,7 @@ export module rawdev.core;
 
 export import :image;
 export import :matrix;
+export import :region;
 
 export namespace rawdev::core {
 

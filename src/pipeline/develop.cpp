@@ -138,29 +138,51 @@ core::Matrix3 camera_to_rec2020(const io::RawMetadata& metadata) noexcept {
   return core::invert(camera_from_working).value_or(srgb_to_rec2020);
 }
 
-std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw, const DevelopSettings& settings) {
-  const auto& meta = raw.metadata;
-  const unsigned lowest = meta.black.common + *std::ranges::min_element(meta.black.per_channel);
-  if (meta.white_level <= lowest) {
-    return fail(PipelineErrorCode::InvalidLevels, "white level " + std::to_string(meta.white_level) +
+std::expected<BlackLevelParams, PipelineError> black_level_params(const io::RawMetadata& metadata) {
+  const unsigned lowest = metadata.black.common + *std::ranges::min_element(metadata.black.per_channel);
+  if (metadata.white_level <= lowest) {
+    return fail(PipelineErrorCode::InvalidLevels, "white level " + std::to_string(metadata.white_level) +
                                                       " is not above the black level " + std::to_string(lowest));
   }
-  const auto multipliers = resolve_white_balance(settings.white_balance, meta);
+  return std::expected<BlackLevelParams, PipelineError>{
+      std::in_place, BlackLevelParams{.black = metadata.black, .white_level = metadata.white_level}};
+}
+
+std::expected<FusedPointParams, PipelineError> point_params(const io::RawMetadata& metadata,
+                                                            const DevelopSettings& settings) {
+  if (!(settings.exposure_ev >= -10.0 && settings.exposure_ev <= 10.0)) {
+    return fail(PipelineErrorCode::InvalidExposure, "exposure must be between -10 and +10 EV");
+  }
+  const auto multipliers = resolve_white_balance(settings.white_balance, metadata);
   if (!multipliers) {
     return std::unexpected<PipelineError>(multipliers.error());
+  }
+  return std::expected<FusedPointParams, PipelineError>{
+      std::in_place, FusedPointParams{.white_balance = *multipliers,
+                                      .exposure_gain = static_cast<float>(std::exp2(settings.exposure_ev)),
+                                      .camera_to_working = camera_to_rec2020(metadata)}};
+}
+
+std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw, const DevelopSettings& settings) {
+  const auto& meta = raw.metadata;
+  const auto levels = black_level_params(meta);
+  if (!levels) {
+    return std::unexpected<PipelineError>(levels.error());
+  }
+  const auto points = point_params(meta, settings);
+  if (!points) {
+    return std::unexpected<PipelineError>(points.error());
   }
 
   try {
     SensorFrame frame;
-    BlackLevelStage{}.process(raw.data, frame, {.black = meta.black, .white_level = meta.white_level});
-    WhiteBalanceStage{}.process(frame, frame, {.multipliers = *multipliers});
+    BlackLevelStage{}.process(raw.data, frame, *levels);
 
     RgbImage rgb;
     BilinearDemosaicStage{}.process(frame, rgb, {});
     frame = SensorFrame{};  // release the mosaic early
 
-    ColorMatrixStage{}.process(rgb, rgb, {.matrix = camera_to_rec2020(meta)});
-    OutputEncodeStage{}.process(rgb, rgb, {});
+    FusedPointStage{}.process(rgb, rgb, *points);
 
     if (meta.orientation == io::Orientation::Normal) {
       return std::expected<RgbImage, PipelineError>{std::in_place, std::move(rgb)};

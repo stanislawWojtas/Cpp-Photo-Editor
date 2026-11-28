@@ -1,5 +1,12 @@
 // Stage implementations of rawdev.pipeline (black level, white balance,
-// bilinear demosaicing, colour matrix, output encoding, orientation).
+// bilinear demosaicing, colour matrix, fused point operations, output
+// encoding, orientation).
+//
+// Tileable stages implement process_region(): it writes only the pixels of
+// its region and reads at most `radius` pixels around it, so the engine can
+// run disjoint regions on several threads. process() is prepare() plus one
+// region covering the whole image, so tiled and untiled results are the same
+// computation per pixel.
 
 module;
 
@@ -7,6 +14,7 @@ module;
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <variant>
 
 module rawdev.pipeline;
@@ -39,11 +47,10 @@ namespace {
   return 1.0F / static_cast<float>(range);
 }
 
-[[nodiscard]] BayerFrame normalise_bayer(const io::BayerData& bayer, const BlackLevelParams& params) {
-  const auto& source = bayer.mosaic;
-  BayerFrame frame{.mosaic = core::Image<float, 1>(source.width(), source.height()), .cfa = bayer.cfa};
+void normalise_bayer(const io::BayerData& bayer, BayerFrame& frame, const BlackLevelParams& params,
+                     const core::Region& region) {
   const float scale = level_scale(params);
-  const auto in = source.plane(0);
+  const auto in = bayer.mosaic.plane(0);
   auto out = frame.mosaic.plane(0);
 
   // Without a repeating pattern the black level only depends on the 2x2 CFA
@@ -54,98 +61,28 @@ namespace {
   }
   const bool has_pattern = !params.black.pattern.empty();
 
-  for (std::size_t y = 0; y < source.height(); ++y) {
-    for (std::size_t x = 0; x < source.width(); ++x) {
+  for (std::size_t y = region.y; y < region.bottom(); ++y) {
+    for (std::size_t x = region.x; x < region.right(); ++x) {
       const float black = has_pattern ? static_cast<float>(params.black.at(y, x, bayer.cfa.at(y, x)))
                                       : tile_black[((y % 2) * 2) + (x % 2)];
       out[y, x] = std::max(0.0F, (static_cast<float>(in[y, x]) - black) * scale);
     }
   }
-  return frame;
 }
 
-[[nodiscard]] RgbImage normalise_linear(const io::LinearRgbData& linear, const BlackLevelParams& params) {
-  const auto& source = linear.pixels;
-  RgbImage image(source.width(), source.height());
+void normalise_linear(const io::LinearRgbData& linear, RgbImage& image, const BlackLevelParams& params,
+                      const core::Region& region) {
   const float scale = level_scale(params);
   for (std::size_t c = 0; c < 3; ++c) {
     const auto color = static_cast<io::CfaColor>(c);
-    const auto in = source.plane(c);
+    const auto in = linear.pixels.plane(c);
     auto out = image.plane(c);
-    for (std::size_t y = 0; y < source.height(); ++y) {
-      for (std::size_t x = 0; x < source.width(); ++x) {
+    for (std::size_t y = region.y; y < region.bottom(); ++y) {
+      for (std::size_t x = region.x; x < region.right(); ++x) {
         const auto black = static_cast<float>(params.black.at(y, x, color));
         out[y, x] = std::max(0.0F, (static_cast<float>(in[y, x]) - black) * scale);
       }
     }
-  }
-  return image;
-}
-
-/// Calls f(out_x, out_y, src_x, src_y) for every output pixel of an
-/// orientation transform of a width x height source.
-template <typename F>
-void for_each_oriented(io::Orientation orientation, std::size_t width, std::size_t height, F&& f) {
-  const std::size_t w = width;
-  const std::size_t h = height;
-  switch (orientation) {
-    case io::Orientation::Normal:
-      for (std::size_t y = 0; y < h; ++y) {
-        for (std::size_t x = 0; x < w; ++x) {
-          f(x, y, x, y);
-        }
-      }
-      return;
-    case io::Orientation::MirrorHorizontal:
-      for (std::size_t y = 0; y < h; ++y) {
-        for (std::size_t x = 0; x < w; ++x) {
-          f(x, y, w - 1 - x, y);
-        }
-      }
-      return;
-    case io::Orientation::Rotate180:
-      for (std::size_t y = 0; y < h; ++y) {
-        for (std::size_t x = 0; x < w; ++x) {
-          f(x, y, w - 1 - x, h - 1 - y);
-        }
-      }
-      return;
-    case io::Orientation::MirrorVertical:
-      for (std::size_t y = 0; y < h; ++y) {
-        for (std::size_t x = 0; x < w; ++x) {
-          f(x, y, x, h - 1 - y);
-        }
-      }
-      return;
-    // The remaining four swap width and height: output is h wide, w tall.
-    case io::Orientation::Transpose:
-      for (std::size_t y = 0; y < w; ++y) {
-        for (std::size_t x = 0; x < h; ++x) {
-          f(x, y, y, x);
-        }
-      }
-      return;
-    case io::Orientation::Rotate90CW:
-      for (std::size_t y = 0; y < w; ++y) {
-        for (std::size_t x = 0; x < h; ++x) {
-          f(x, y, y, h - 1 - x);
-        }
-      }
-      return;
-    case io::Orientation::Transverse:
-      for (std::size_t y = 0; y < w; ++y) {
-        for (std::size_t x = 0; x < h; ++x) {
-          f(x, y, w - 1 - y, h - 1 - x);
-        }
-      }
-      return;
-    case io::Orientation::Rotate90CCW:
-      for (std::size_t y = 0; y < w; ++y) {
-        for (std::size_t x = 0; x < h; ++x) {
-          f(x, y, w - 1 - y, x);
-        }
-      }
-      return;
   }
 }
 
@@ -154,17 +91,109 @@ void for_each_oriented(io::Orientation orientation, std::size_t width, std::size
          orientation == io::Orientation::Transverse || orientation == io::Orientation::Rotate90CCW;
 }
 
+/// Copies one region of the output from the source plane through map(x, y)
+/// -> source coordinates. The switch is outside the loops; each case gets
+/// its own inlined lambda.
+template <typename Map>
+void copy_oriented(RgbImage::ConstPlaneView source, RgbImage::PlaneView target, const core::Region& region, Map map) {
+  for (std::size_t y = region.y; y < region.bottom(); ++y) {
+    for (std::size_t x = region.x; x < region.right(); ++x) {
+      const auto [sx, sy] = map(x, y);
+      target[y, x] = source[sy, sx];
+    }
+  }
+}
+
+struct Point {
+  std::size_t x;
+  std::size_t y;
+};
+
+void orient_region(io::Orientation orientation, RgbImage::ConstPlaneView source, RgbImage::PlaneView target,
+                   const core::Region& region) {
+  const std::size_t w = source.extent(1);  // source width
+  const std::size_t h = source.extent(0);  // source height
+  switch (orientation) {
+    case io::Orientation::Normal:
+      copy_oriented(source, target, region, [](std::size_t x, std::size_t y) { return Point{x, y}; });
+      return;
+    case io::Orientation::MirrorHorizontal:
+      copy_oriented(source, target, region, [w](std::size_t x, std::size_t y) { return Point{w - 1 - x, y}; });
+      return;
+    case io::Orientation::Rotate180:
+      copy_oriented(source, target, region,
+                    [w, h](std::size_t x, std::size_t y) { return Point{w - 1 - x, h - 1 - y}; });
+      return;
+    case io::Orientation::MirrorVertical:
+      copy_oriented(source, target, region, [h](std::size_t x, std::size_t y) { return Point{x, h - 1 - y}; });
+      return;
+    // The remaining four swap width and height: the output is h wide, w tall.
+    case io::Orientation::Transpose:
+      copy_oriented(source, target, region, [](std::size_t x, std::size_t y) { return Point{y, x}; });
+      return;
+    case io::Orientation::Rotate90CW:
+      copy_oriented(source, target, region, [h](std::size_t x, std::size_t y) { return Point{y, h - 1 - x}; });
+      return;
+    case io::Orientation::Transverse:
+      copy_oriented(source, target, region,
+                    [w, h](std::size_t x, std::size_t y) { return Point{w - 1 - y, h - 1 - x}; });
+      return;
+    case io::Orientation::Rotate90CCW:
+      copy_oriented(source, target, region, [w](std::size_t x, std::size_t y) { return Point{w - 1 - y, x}; });
+      return;
+  }
+}
+
+[[nodiscard]] std::array<std::array<float, 3>, 3> to_float(const core::Matrix3& m) noexcept {
+  std::array<std::array<float, 3>, 3> result{};
+  for (std::size_t r = 0; r < 3; ++r) {
+    for (std::size_t c = 0; c < 3; ++c) {
+      result[r][c] = static_cast<float>(m[r][c]);
+    }
+  }
+  return result;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
+// Black level
+// ---------------------------------------------------------------------------
 
-void BlackLevelStage::process(const Input& in, Output& out, const Params& params) const {
+void BlackLevelStage::prepare(const Input& in, Output& out, const Params& /*params*/) const {
   if (const auto* bayer = std::get_if<io::BayerData>(&in)) {
-    out = normalise_bayer(*bayer, params);
+    out = BayerFrame{.mosaic = core::Image<float, 1>(bayer->mosaic.width(), bayer->mosaic.height()), .cfa = bayer->cfa};
   } else {
-    out = normalise_linear(std::get<io::LinearRgbData>(in), params);
+    const auto& linear = std::get<io::LinearRgbData>(in).pixels;
+    out = RgbImage(linear.width(), linear.height());
   }
 }
+
+core::Region BlackLevelStage::output_region(const Input& in, const Params& /*params*/) const {
+  if (const auto* bayer = std::get_if<io::BayerData>(&in)) {
+    return core::full_region(bayer->mosaic.width(), bayer->mosaic.height());
+  }
+  const auto& linear = std::get<io::LinearRgbData>(in).pixels;
+  return core::full_region(linear.width(), linear.height());
+}
+
+void BlackLevelStage::process_region(const Input& in, Output& out, const Params& params,
+                                     const core::Region& region) const {
+  if (const auto* bayer = std::get_if<io::BayerData>(&in)) {
+    normalise_bayer(*bayer, std::get<BayerFrame>(out), params, region);
+  } else {
+    normalise_linear(std::get<io::LinearRgbData>(in), std::get<RgbImage>(out), params, region);
+  }
+}
+
+void BlackLevelStage::process(const Input& in, Output& out, const Params& params) const {
+  prepare(in, out, params);
+  process_region(in, out, params, output_region(in, params));
+}
+
+// ---------------------------------------------------------------------------
+// White balance (unfused reference)
+// ---------------------------------------------------------------------------
 
 void WhiteBalanceStage::process(const Input& in, Output& out, const Params& params) const {
   if (&in != &out) {
@@ -190,29 +219,60 @@ void WhiteBalanceStage::process(const Input& in, Output& out, const Params& para
   }
 }
 
-void BilinearDemosaicStage::process(const Input& in, Output& out, const Params& /*params*/) const {
+// ---------------------------------------------------------------------------
+// Bilinear demosaicing
+// ---------------------------------------------------------------------------
+
+void BilinearDemosaicStage::prepare(const Input& in, Output& out, const Params& /*params*/) const {
   if (const auto* rgb = std::get_if<RgbImage>(&in)) {
-    out = *rgb;  // ProRAW and other linear DNGs are already demosaiced
+    out = RgbImage(rgb->width(), rgb->height());
+  } else {
+    const auto& mosaic = std::get<BayerFrame>(in).mosaic;
+    out = RgbImage(mosaic.width(), mosaic.height());
+  }
+}
+
+core::Region BilinearDemosaicStage::output_region(const Input& in, const Params& /*params*/) const {
+  if (const auto* rgb = std::get_if<RgbImage>(&in)) {
+    return core::full_region(rgb->width(), rgb->height());
+  }
+  const auto& mosaic = std::get<BayerFrame>(in).mosaic;
+  return core::full_region(mosaic.width(), mosaic.height());
+}
+
+void BilinearDemosaicStage::process_region(const Input& in, Output& out, const Params& /*params*/,
+                                           const core::Region& region) const {
+  if (const auto* rgb = std::get_if<RgbImage>(&in)) {
+    // ProRAW and other linear DNGs are already demosaiced: copy the region.
+    for (std::size_t c = 0; c < 3; ++c) {
+      const auto source = rgb->plane(c);
+      auto target = out.plane(c);
+      for (std::size_t y = region.y; y < region.bottom(); ++y) {
+        for (std::size_t x = region.x; x < region.right(); ++x) {
+          target[y, x] = source[y, x];
+        }
+      }
+    }
     return;
   }
+
   const auto& bayer = std::get<BayerFrame>(in);
   const std::size_t width = bayer.mosaic.width();
   const std::size_t height = bayer.mosaic.height();
   const auto mosaic = bayer.mosaic.plane(0);
   const std::array<std::size_t, 4> tile{channel_of(bayer.cfa.at(0, 0)), channel_of(bayer.cfa.at(0, 1)),
                                         channel_of(bayer.cfa.at(1, 0)), channel_of(bayer.cfa.at(1, 1))};
-
-  out = RgbImage(width, height);
   std::array<RgbImage::PlaneView, 3> planes{out.plane(0), out.plane(1), out.plane(2)};
 
-  for (std::size_t y = 0; y < height; ++y) {
+  for (std::size_t y = region.y; y < region.bottom(); ++y) {
+    // Neighbours are clipped at the image border, never at the tile border:
+    // the stage reads up to `radius` = 1 pixel outside its region.
     const std::size_t y0 = y > 0 ? y - 1 : 0;
     const std::size_t y1 = std::min(y + 1, height - 1);
-    for (std::size_t x = 0; x < width; ++x) {
+    for (std::size_t x = region.x; x < region.right(); ++x) {
       const std::size_t x0 = x > 0 ? x - 1 : 0;
       const std::size_t x1 = std::min(x + 1, width - 1);
 
-      // Sum every colour over the 3x3 neighbourhood (clipped at the border).
       std::array<float, 3> sum{};
       std::array<int, 3> count{};
       for (std::size_t ny = y0; ny <= y1; ++ny) {
@@ -237,16 +297,20 @@ void BilinearDemosaicStage::process(const Input& in, Output& out, const Params& 
   }
 }
 
+void BilinearDemosaicStage::process(const Input& in, Output& out, const Params& params) const {
+  prepare(in, out, params);
+  process_region(in, out, params, output_region(in, params));
+}
+
+// ---------------------------------------------------------------------------
+// Colour matrix and output encoding (unfused reference)
+// ---------------------------------------------------------------------------
+
 void ColorMatrixStage::process(const Input& in, Output& out, const Params& params) const {
   if (&in != &out) {
     out = in;
   }
-  std::array<std::array<float, 3>, 3> m{};
-  for (std::size_t r = 0; r < 3; ++r) {
-    for (std::size_t c = 0; c < 3; ++c) {
-      m[r][c] = static_cast<float>(params.matrix[r][c]);
-    }
-  }
+  const auto m = to_float(params.matrix);
   auto p0 = out.plane_data(0);
   auto p1 = out.plane_data(1);
   auto p2 = out.plane_data(2);
@@ -269,16 +333,83 @@ void OutputEncodeStage::process(const Input& in, Output& out, const Params& /*pa
   }
 }
 
-void OrientationStage::process(const Input& in, Output& out, const Params& params) const {
+// ---------------------------------------------------------------------------
+// Fused point operations
+// ---------------------------------------------------------------------------
+
+void FusedPointStage::prepare(const Input& in, Output& out, const Params& /*params*/) const {
+  if (&in != &out) {
+    out = RgbImage(in.width(), in.height());
+  }
+}
+
+core::Region FusedPointStage::output_region(const Input& in, const Params& /*params*/) const {
+  return core::full_region(in.width(), in.height());
+}
+
+void FusedPointStage::process_region(const Input& in, Output& out, const Params& params,
+                                     const core::Region& region) const {
+  const auto& wb = params.white_balance;
+  const float gain = params.exposure_gain;
+  const auto m = to_float(params.camera_to_working);
+  const auto o = to_float(rec2020_to_srgb);
+
+  for (std::size_t y = region.y; y < region.bottom(); ++y) {
+    // Contiguous row segments of the three input and output planes.
+    const std::size_t offset = (y * in.width()) + region.x;
+    const auto r_in = in.plane_data(0).subspan(offset, region.width);
+    const auto g_in = in.plane_data(1).subspan(offset, region.width);
+    const auto b_in = in.plane_data(2).subspan(offset, region.width);
+    const auto r_out = out.plane_data(0).subspan(offset, region.width);
+    const auto g_out = out.plane_data(1).subspan(offset, region.width);
+    const auto b_out = out.plane_data(2).subspan(offset, region.width);
+
+    for (std::size_t i = 0; i < region.width; ++i) {
+      // White balance, clipped like the sensor, then exposure.
+      const float r = std::min(r_in[i] * wb[0], 1.0F) * gain;
+      const float g = std::min(g_in[i] * wb[1], 1.0F) * gain;
+      const float b = std::min(b_in[i] * wb[2], 1.0F) * gain;
+      // Camera -> Rec.2020 (working space).
+      const float wr = (m[0][0] * r) + (m[0][1] * g) + (m[0][2] * b);
+      const float wg = (m[1][0] * r) + (m[1][1] * g) + (m[1][2] * b);
+      const float wbl = (m[2][0] * r) + (m[2][1] * g) + (m[2][2] * b);
+      // Rec.2020 -> sRGB, clip and encode.
+      r_out[i] = srgb_encode((o[0][0] * wr) + (o[0][1] * wg) + (o[0][2] * wbl));
+      g_out[i] = srgb_encode((o[1][0] * wr) + (o[1][1] * wg) + (o[1][2] * wbl));
+      b_out[i] = srgb_encode((o[2][0] * wr) + (o[2][1] * wg) + (o[2][2] * wbl));
+    }
+  }
+}
+
+void FusedPointStage::process(const Input& in, Output& out, const Params& params) const {
+  prepare(in, out, params);
+  process_region(in, out, params, output_region(in, params));
+}
+
+// ---------------------------------------------------------------------------
+// Orientation
+// ---------------------------------------------------------------------------
+
+void OrientationStage::prepare(const Input& in, Output& out, const Params& params) const {
   const bool swap = swaps_axes(params.orientation);
   out = RgbImage(swap ? in.height() : in.width(), swap ? in.width() : in.height());
+}
+
+core::Region OrientationStage::output_region(const Input& in, const Params& params) const {
+  const bool swap = swaps_axes(params.orientation);
+  return core::full_region(swap ? in.height() : in.width(), swap ? in.width() : in.height());
+}
+
+void OrientationStage::process_region(const Input& in, Output& out, const Params& params,
+                                      const core::Region& region) const {
   for (std::size_t c = 0; c < 3; ++c) {
-    const auto source = in.plane(c);
-    auto target = out.plane(c);
-    for_each_oriented(
-        params.orientation, in.width(), in.height(),
-        [&](std::size_t x, std::size_t y, std::size_t sx, std::size_t sy) { target[y, x] = source[sy, sx]; });
+    orient_region(params.orientation, in.plane(c), out.plane(c), region);
   }
+}
+
+void OrientationStage::process(const Input& in, Output& out, const Params& params) const {
+  prepare(in, out, params);
+  process_region(in, out, params, output_region(in, params));
 }
 
 }  // namespace rawdev::pipeline
