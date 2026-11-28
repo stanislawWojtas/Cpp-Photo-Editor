@@ -10,7 +10,7 @@ samodzielnie i przyspieszamy wielowątkowo. Interfejs powstanie w Dear ImGui, a 
 
 | Etap | Zakres | Stan |
 |---|---|---|
-| 1 | Szkielet repozytorium, CMake + vcpkg, CI na Windows/Linux/macOS, prototyp modułów C++20, `std::mdspan` i `std::jthread` | w toku |
+| 1 | Szkielet repozytorium, CMake + vcpkg, CI na Windows/Linux/macOS, prototyp modułów C++20, `std::mdspan` i `std::jthread` | gotowe, w review |
 | 2+ | `Image<T, N>`, LibRaw, potok przetwarzania, GUI, CLI, benchmarki | zaplanowane |
 
 Na tym etapie program `rawdev` wypisuje tylko informacje o buildzie i uruchamia prototyp (`rawdev --help`).
