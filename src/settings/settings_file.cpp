@@ -1,17 +1,20 @@
+// Settings <-> JSON files. The JSON text itself is produced and parsed in
+// settings_json.cpp, which imports no module (docs/OGRANICZENIA.md #16).
+
 #include "rawdev/settings/settings_file.hpp"
 
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
 
-#include <nlohmann/json.hpp>
+#include "rawdev/settings/settings_data.hpp"
 
 import rawdev.pipeline;
 
@@ -19,7 +22,6 @@ namespace rawdev::settings {
 
 namespace {
 
-using json = nlohmann::json;
 using Result = std::expected<pipeline::DevelopSettings, SettingsError>;
 
 [[nodiscard]] std::unexpected<SettingsError> fail(SettingsErrorCode code, std::string message) {
@@ -31,90 +33,75 @@ using Result = std::expected<pipeline::DevelopSettings, SettingsError>;
   return {text.begin(), text.end()};
 }
 
-[[nodiscard]] json white_balance_json(const pipeline::WhiteBalanceSetting& setting) {
-  return std::visit(
-      [](const auto& wb) -> json {
+[[nodiscard]] SettingsData to_data(const pipeline::DevelopSettings& s) {
+  SettingsData d;
+  std::visit(
+      [&d](const auto& wb) {
         using T = std::decay_t<decltype(wb)>;
         if constexpr (std::is_same_v<T, pipeline::AsShotWhiteBalance>) {
-          return {{"mode", "as_shot"}};
+          d.white_balance_mode = "as_shot";
         } else if constexpr (std::is_same_v<T, pipeline::DaylightWhiteBalance>) {
-          return {{"mode", "daylight"}};
+          d.white_balance_mode = "daylight";
         } else if constexpr (std::is_same_v<T, pipeline::ManualWhiteBalance>) {
-          return {{"mode", "manual"}, {"red", wb.red}, {"green", wb.green}, {"blue", wb.blue}};
+          d.white_balance_mode = "manual";
+          d.red = wb.red;
+          d.green = wb.green;
+          d.blue = wb.blue;
         } else {
-          return {{"mode", "temperature"}, {"kelvin", wb.kelvin}, {"tint", wb.tint}};
+          d.white_balance_mode = "temperature";
+          d.kelvin = wb.kelvin;
+          d.tint = wb.tint;
         }
       },
-      setting);
+      s.white_balance);
+  d.exposure_ev = s.exposure_ev;
+  d.contrast = s.contrast;
+  d.highlight_recovery = s.highlight_recovery;
+  d.shadows = s.shadows;
+  d.highlights = s.highlights;
+  d.saturation = s.saturation;
+  d.denoise = s.denoise;
+  d.sharpen_amount = s.sharpen_amount;
+  d.sharpen_radius = s.sharpen_radius;
+  d.remove_hot_pixels = s.remove_hot_pixels;
+  return d;
 }
 
-/// Reads key into value if present; throws json::type_error on a wrong type.
-template <typename T>
-void read(const json& object, const char* key, T& value) {
-  if (const auto it = object.find(key); it != object.end()) {
-    value = it->get<T>();
+[[nodiscard]] pipeline::DevelopSettings from_data(const SettingsData& d) {
+  pipeline::DevelopSettings s;
+  if (d.white_balance_mode == "daylight") {
+    s.white_balance = pipeline::DaylightWhiteBalance{};
+  } else if (d.white_balance_mode == "manual") {
+    s.white_balance = pipeline::ManualWhiteBalance{
+        .red = static_cast<float>(d.red), .green = static_cast<float>(d.green), .blue = static_cast<float>(d.blue)};
+  } else if (d.white_balance_mode == "temperature") {
+    s.white_balance = pipeline::TemperatureWhiteBalance{.kelvin = d.kelvin, .tint = d.tint};
   }
+  s.exposure_ev = d.exposure_ev;
+  s.contrast = d.contrast;
+  s.highlight_recovery = d.highlight_recovery;
+  s.shadows = d.shadows;
+  s.highlights = d.highlights;
+  s.saturation = d.saturation;
+  s.denoise = d.denoise;
+  s.sharpen_amount = d.sharpen_amount;
+  s.sharpen_radius = d.sharpen_radius;
+  s.remove_hot_pixels = d.remove_hot_pixels;
+  return s;
 }
 
 }  // namespace
 
-std::string to_json(const pipeline::DevelopSettings& s) {
-  const json document = {{"version", format_version},
-                         {"white_balance", white_balance_json(s.white_balance)},
-                         {"exposure_ev", s.exposure_ev},
-                         {"contrast", s.contrast},
-                         {"highlight_recovery", s.highlight_recovery},
-                         {"shadows", s.shadows},
-                         {"highlights", s.highlights},
-                         {"saturation", s.saturation},
-                         {"denoise", s.denoise},
-                         {"sharpen_amount", s.sharpen_amount},
-                         {"sharpen_radius", s.sharpen_radius},
-                         {"remove_hot_pixels", s.remove_hot_pixels}};
-  return document.dump(2);
+std::string to_json(const pipeline::DevelopSettings& settings) {
+  return data_to_json(to_data(settings));
 }
 
 Result from_json(std::string_view text) {
-  const json document = json::parse(text, nullptr, /*allow_exceptions=*/false);
-  if (document.is_discarded()) {
-    return fail(SettingsErrorCode::Syntax, "not valid JSON");
+  const auto data = data_from_json(text);
+  if (!data) {
+    return std::unexpected<SettingsError>(data.error());
   }
-  if (!document.is_object()) {
-    return fail(SettingsErrorCode::InvalidValue, "the settings must be a JSON object");
-  }
-  pipeline::DevelopSettings s;
-  try {
-    if (const auto wb = document.find("white_balance"); wb != document.end()) {
-      const auto mode = wb->at("mode").get<std::string>();
-      if (mode == "as_shot") {
-        s.white_balance = pipeline::AsShotWhiteBalance{};
-      } else if (mode == "daylight") {
-        s.white_balance = pipeline::DaylightWhiteBalance{};
-      } else if (mode == "manual") {
-        s.white_balance = pipeline::ManualWhiteBalance{.red = wb->at("red").get<float>(),
-                                                       .green = wb->at("green").get<float>(),
-                                                       .blue = wb->at("blue").get<float>()};
-      } else if (mode == "temperature") {
-        s.white_balance =
-            pipeline::TemperatureWhiteBalance{.kelvin = wb->at("kelvin").get<double>(), .tint = wb->value("tint", 0.0)};
-      } else {
-        return fail(SettingsErrorCode::InvalidValue, "unknown white balance mode '" + mode + "'");
-      }
-    }
-    read(document, "exposure_ev", s.exposure_ev);
-    read(document, "contrast", s.contrast);
-    read(document, "highlight_recovery", s.highlight_recovery);
-    read(document, "shadows", s.shadows);
-    read(document, "highlights", s.highlights);
-    read(document, "saturation", s.saturation);
-    read(document, "denoise", s.denoise);
-    read(document, "sharpen_amount", s.sharpen_amount);
-    read(document, "sharpen_radius", s.sharpen_radius);
-    read(document, "remove_hot_pixels", s.remove_hot_pixels);
-  } catch (const json::exception& error) {
-    return fail(SettingsErrorCode::InvalidValue, error.what());
-  }
-  return Result{std::in_place, s};
+  return Result{std::in_place, from_data(*data)};
 }
 
 std::filesystem::path sidecar_path(const std::filesystem::path& photo) {

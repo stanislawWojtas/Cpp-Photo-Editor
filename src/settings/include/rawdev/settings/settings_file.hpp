@@ -1,6 +1,6 @@
 #pragma once
 
-// Development settings as JSON (nlohmann/json, used only in the .cpp):
+// Development settings as JSON (nlohmann/json, used only in settings_json.cpp):
 // the sidecar next to a photo ("photo.cr3.rawdev.json") that brings the
 // settings back when the photo is opened again, and presets, which are the
 // same JSON read from any other file.
@@ -14,26 +14,11 @@
 #include <string>
 #include <string_view>
 
+#include "rawdev/settings/settings_data.hpp"
+
 import rawdev.pipeline;
 
 namespace rawdev::settings {
-
-enum class SettingsErrorCode : std::uint8_t {
-  /// The file cannot be read or written.
-  Io,
-  /// The text is not valid JSON.
-  Syntax,
-  /// Valid JSON with a missing or wrong-typed value, or a value out of range.
-  InvalidValue,
-};
-
-struct SettingsError {
-  SettingsErrorCode code{};
-  std::string message;
-};
-
-/// Format version written to every file.
-inline constexpr int format_version = 1;
 
 /// Settings -> JSON text. filter_scale (a preview detail) is not stored.
 [[nodiscard]] std::string to_json(const pipeline::DevelopSettings& settings);
