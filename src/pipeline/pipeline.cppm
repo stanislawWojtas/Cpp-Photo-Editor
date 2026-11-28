@@ -311,6 +311,38 @@ struct StraightenStage {
   void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
 };
 
+/// The part of the image to keep, as fractions of its width and height, so
+/// the same crop fits the preview and the full-resolution export:
+/// 0 <= left < right <= 1 and 0 <= top < bottom <= 1. The default keeps all.
+struct CropRect {
+  double left = 0.0;
+  double top = 0.0;
+  double right = 1.0;
+  double bottom = 1.0;
+  friend bool operator==(const CropRect&, const CropRect&) = default;
+};
+
+/// Pixels of a width x height image inside the crop, rounded to whole
+/// pixels, at least 1 x 1 and inside the image. Values outside [0, 1] are
+/// clamped and swapped edges are put in order.
+[[nodiscard]] core::Region crop_region(const CropRect& crop, std::size_t width, std::size_t height) noexcept;
+
+struct CropParams {
+  CropRect crop;
+};
+
+/// Keeps the crop_region of the image. Output must be a different object.
+struct CropStage {
+  using Input = RgbImage;
+  using Output = RgbImage;
+  using Params = CropParams;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 0; }
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
 /// The orientation that shows the image as `orientation` does and then turns
 /// it by `quarter_turns` x 90 degrees clockwise (negative: anticlockwise), so
 /// the user's rotation needs no stage of its own. Every EXIF orientation is a
@@ -330,6 +362,7 @@ static_assert(TileableStage<BilinearDemosaicStage>);
 static_assert(TileableStage<FusedPointStage>);
 static_assert(TileableStage<OrientationStage>);
 static_assert(TileableStage<StraightenStage>);
+static_assert(TileableStage<CropStage>);
 
 // ---------------------------------------------------------------------------
 // Filters (stage 6), on the gamma-encoded output

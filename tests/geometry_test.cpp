@@ -1,4 +1,4 @@
-// Tests of the user's geometry in the pipeline: straightening by any angle.
+// Tests of the user's geometry in the pipeline: straightening by any angle, crop.
 
 #include <gtest/gtest.h>
 
@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 
+import rawdev.core;
 import rawdev.io;
 import rawdev.pipeline;
 
@@ -83,6 +84,45 @@ TEST(Straighten, UniformImageStaysUniform) {
     for (const float v : output.plane_data(c)) {
       EXPECT_NEAR(v, 0.25F, 1e-6F);
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Crop
+// ---------------------------------------------------------------------------
+
+using rawdev::core::Region;
+
+TEST(Crop, FractionsBecomeWholePixels) {
+  EXPECT_EQ(pl::crop_region({}, 6000, 4000), (Region{.x = 0, .y = 0, .width = 6000, .height = 4000}));
+  EXPECT_EQ(pl::crop_region({.left = 0.25, .top = 0.1, .right = 0.75, .bottom = 0.9}, 6000, 4000),
+            (Region{.x = 1500, .y = 400, .width = 3000, .height = 3200}));
+  // The same fractions on the preview: the crop scales with the image.
+  EXPECT_EQ(pl::crop_region({.left = 0.25, .top = 0.1, .right = 0.75, .bottom = 0.9}, 600, 400),
+            (Region{.x = 150, .y = 40, .width = 300, .height = 320}));
+}
+
+TEST(Crop, BadRectanglesStayInsideTheImage) {
+  // Out of range, swapped edges and an empty rectangle.
+  EXPECT_EQ(pl::crop_region({.left = -1.0, .top = -0.5, .right = 2.0, .bottom = 1.5}, 10, 8),
+            (Region{.x = 0, .y = 0, .width = 10, .height = 8}));
+  EXPECT_EQ(pl::crop_region({.left = 0.8, .top = 0.75, .right = 0.2, .bottom = 0.25}, 10, 8),
+            (Region{.x = 2, .y = 2, .width = 6, .height = 4}));
+  EXPECT_EQ(pl::crop_region({.left = 1.0, .top = 0.5, .right = 1.0, .bottom = 0.5}, 10, 8),
+            (Region{.x = 9, .y = 4, .width = 1, .height = 1}));
+}
+
+TEST(Crop, KeepsThePixelsOfTheRegion) {
+  // 5 x 3 numbered image, keep columns 1..3 and rows 1..2.
+  const auto input = numbered(5, 3);
+  pl::RgbImage output;
+  pl::CropStage{}.process(input, output, {.crop = {.left = 0.2, .top = 1.0 / 3.0, .right = 0.8, .bottom = 1.0}});
+  ASSERT_EQ(output.width(), 3U);
+  ASSERT_EQ(output.height(), 2U);
+  for (std::size_t c = 0; c < 3; ++c) {
+    const auto p = output.plane(c);
+    EXPECT_FLOAT_EQ((p[0, 0]), static_cast<float>((1000 * c) + 11));
+    EXPECT_FLOAT_EQ((p[1, 2]), static_cast<float>((1000 * c) + 23));
   }
 }
 

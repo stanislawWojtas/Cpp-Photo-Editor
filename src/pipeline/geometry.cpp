@@ -1,5 +1,5 @@
 // Implementation unit of rawdev.pipeline: the user's geometry after the
-// orientation (straightening by any angle).
+// orientation (straightening by any angle, crop).
 
 module;
 
@@ -98,6 +98,61 @@ void StraightenStage::process_region(const Input& in, Output& out, const Params&
 }
 
 void StraightenStage::process(const Input& in, Output& out, const Params& params) const {
+  prepare(in, out, params);
+  process_region(in, out, params, output_region(in, params));
+}
+
+// ---------------------------------------------------------------------------
+// Crop
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// [from, to) of a side of `length` pixels for the fractions a and b.
+[[nodiscard]] std::array<std::size_t, 2> crop_span(double a, double b, std::size_t length) noexcept {
+  const double low = std::clamp(std::min(a, b), 0.0, 1.0);
+  const double high = std::clamp(std::max(a, b), 0.0, 1.0);
+  const auto n = static_cast<double>(length);
+  const auto from = std::min(static_cast<std::size_t>(std::lround(low * n)), length - 1);
+  const auto to = std::clamp(static_cast<std::size_t>(std::lround(high * n)), from + 1, length);
+  return {from, to};
+}
+
+}  // namespace
+
+core::Region crop_region(const CropRect& crop, std::size_t width, std::size_t height) noexcept {
+  if (width == 0 || height == 0) {
+    return {};
+  }
+  const auto [left, right] = crop_span(crop.left, crop.right, width);
+  const auto [top, bottom] = crop_span(crop.top, crop.bottom, height);
+  return core::Region{.x = left, .y = top, .width = right - left, .height = bottom - top};
+}
+
+void CropStage::prepare(const Input& in, Output& out, const Params& params) const {
+  const core::Region kept = crop_region(params.crop, in.width(), in.height());
+  out = RgbImage(kept.width, kept.height);
+}
+
+core::Region CropStage::output_region(const Input& in, const Params& params) const {
+  const core::Region kept = crop_region(params.crop, in.width(), in.height());
+  return core::full_region(kept.width, kept.height);
+}
+
+void CropStage::process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const {
+  const core::Region kept = crop_region(params.crop, in.width(), in.height());
+  for (std::size_t c = 0; c < 3; ++c) {
+    const auto source = in.plane(c);
+    auto target = out.plane(c);
+    for (std::size_t y = region.y; y < region.bottom(); ++y) {
+      for (std::size_t x = region.x; x < region.right(); ++x) {
+        target[y, x] = source[kept.y + y, kept.x + x];
+      }
+    }
+  }
+}
+
+void CropStage::process(const Input& in, Output& out, const Params& params) const {
   prepare(in, out, params);
   process_region(in, out, params, output_region(in, params));
 }
