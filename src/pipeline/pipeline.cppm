@@ -285,6 +285,13 @@ struct OrientationStage {
   void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
 };
 
+/// The orientation that shows the image as `orientation` does and then turns
+/// it by `quarter_turns` x 90 degrees clockwise (negative: anticlockwise), so
+/// the user's rotation needs no stage of its own. Every EXIF orientation is a
+/// horizontal mirror (or none) followed by 0-3 clockwise turns; the user's
+/// turns add to those.
+[[nodiscard]] io::Orientation rotate_orientation(io::Orientation orientation, int quarter_turns) noexcept;
+
 static_assert(PipelineStage<BlackLevelStage>);
 static_assert(PipelineStage<WhiteBalanceStage>);
 static_assert(PipelineStage<BilinearDemosaicStage>);
