@@ -1,8 +1,12 @@
-// Test of the GUI slider mapping (rawdev.ui, no ImGui needed).
+// Test of the GUI logic (rawdev.ui, no ImGui needed): slider mapping,
+// undo/redo, preview texture.
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <variant>
+#include <vector>
 
 import rawdev.pipeline;
 import rawdev.ui;
@@ -81,6 +85,33 @@ TEST(History, UndoAndRedoParameterGroups) {
 
   // Loading settings maps back to the same sliders.
   EXPECT_TRUE(rawdev::ui::from_settings(rawdev::ui::to_settings(warmer)) == warmer);
+}
+
+}  // namespace
+
+namespace {
+
+TEST(PreviewTexture, MarksClippedPixelsOnlyWhenAsked) {
+  // Pixel 0: red channel at white. Pixel 1: black. Pixel 2: mid grey.
+  rawdev::pipeline::RgbImage image(3, 1, 0.5F);
+  image.plane_data(0)[0] = 1.0F;
+  for (std::size_t c = 0; c < 3; ++c) {
+    image.plane_data(c)[1] = 0.0F;
+  }
+
+  const std::vector<std::uint8_t> plain = rawdev::ui::to_rgba8(image, false);
+  EXPECT_EQ(plain, (std::vector<std::uint8_t>{255, 128, 128, 255, 0, 0, 0, 255, 128, 128, 128, 255}));
+
+  // Clipped highlights turn red, clipped shadows blue, the rest stays.
+  const std::vector<std::uint8_t> marked = rawdev::ui::to_rgba8(image, true);
+  EXPECT_EQ(marked, (std::vector<std::uint8_t>{255, 0, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255}));
+}
+
+TEST(PreviewTexture, OneDarkChannelIsNotClipping) {
+  // A saturated red has no green or blue; it must not be marked as shadows.
+  rawdev::pipeline::RgbImage image(1, 1, 0.0F);
+  image.plane_data(0)[0] = 0.6F;
+  EXPECT_EQ(rawdev::ui::to_rgba8(image, true), (std::vector<std::uint8_t>{153, 0, 0, 255}));
 }
 
 }  // namespace

@@ -253,13 +253,7 @@ void redo(App& app) {
 void upload_texture(App& app, const pipeline::RgbImage& image) {
   const std::size_t w = image.width();
   const std::size_t h = image.height();
-  std::vector<std::uint8_t> rgba(w * h * 4);
-  for (std::size_t i = 0; i < w * h; ++i) {
-    for (std::size_t c = 0; c < 3; ++c) {
-      rgba[(i * 4) + c] = static_cast<std::uint8_t>(std::clamp(image.plane_data(c)[i], 0.0F, 1.0F) * 255.0F + 0.5F);
-    }
-    rgba[(i * 4) + 3] = 255;
-  }
+  const std::vector<std::uint8_t> rgba = to_rgba8(image, false);
   if (app.texture == 0) {
     glGenTextures(1, &app.texture);
   }

@@ -256,4 +256,28 @@ Histogram histogram(const pipeline::RgbImage& image) {
   return bins;
 }
 
+std::vector<std::uint8_t> to_rgba8(const pipeline::RgbImage& image, bool show_clipping) {
+  const std::size_t count = image.width() * image.height();
+  const std::array planes{image.plane_data(0), image.plane_data(1), image.plane_data(2)};
+  std::vector<std::uint8_t> rgba(count * 4);
+  for (std::size_t i = 0; i < count; ++i) {
+    std::array<std::uint8_t, 3> rgb{};
+    for (std::size_t c = 0; c < 3; ++c) {
+      rgb[c] = static_cast<std::uint8_t>(std::clamp(planes[c][i], 0.0F, 1.0F) * 255.0F + 0.5F);
+    }
+    if (show_clipping) {
+      if (std::ranges::any_of(rgb, [](std::uint8_t v) { return v == 255; })) {
+        rgb = {255, 0, 0};
+      } else if (std::ranges::all_of(rgb, [](std::uint8_t v) { return v == 0; })) {
+        rgb = {0, 0, 255};
+      }
+    }
+    for (std::size_t c = 0; c < 3; ++c) {
+      rgba[(i * 4) + c] = rgb[c];
+    }
+    rgba[(i * 4) + 3] = 255;
+  }
+  return rgba;
+}
+
 }  // namespace rawdev::ui

@@ -9,6 +9,7 @@ module;
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <variant>
 #include <vector>
 
@@ -138,5 +139,12 @@ class History {
 /// scaled so that the highest bin of all three channels is 1.
 using Histogram = std::array<std::array<float, 256>, 3>;
 [[nodiscard]] Histogram histogram(const pipeline::RgbImage& image);
+
+/// 8-bit RGBA pixels of a gamma-encoded image in [0, 1], for the preview
+/// texture. With show_clipping, a pixel with any channel at 255 turns red
+/// (highlight detail lost) and a pixel with all channels at 0 turns blue
+/// (shadow detail lost). One dark channel alone is not marked: saturated
+/// colours have it all the time.
+[[nodiscard]] std::vector<std::uint8_t> to_rgba8(const pipeline::RgbImage& image, bool show_clipping);
 
 }  // namespace rawdev::ui
