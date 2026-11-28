@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -177,6 +178,10 @@ struct App {
   pipeline::CropRect crop_drag_start{};
   std::array<double, 2> crop_drag_mouse{};  // fractions of the image
   std::size_t crop_aspect = 0;              // index into crop_aspects
+  // Zoom and pan of the preview; zoom_100 is the zoom of "100 %" (one photo
+  // pixel per screen pixel), worked out from the last drawn frame.
+  PreviewView view{};
+  double zoom_100 = 1.0;
 };
 
 /// UTF-8 text of a path. path::string() converts to the ANSI code page on
@@ -202,6 +207,7 @@ void open_file(App& app) {
   app.raw_path = path;
   app.history.clear();
   app.cropping = false;
+  app.view = {};
   // Settings saved next to the photo come back when it is opened again.
   app.sliders = SliderState{};
   app.settings_message.clear();
@@ -842,6 +848,18 @@ void draw_controls(App& app) {
     set_show_clipping(app, show);
   }
   ImGui::SetItemTooltip("Red: highlights without detail. Blue: shadows that are pure black.");
+  ImGui::Text("Zoom: %.0f %%", app.view.zoom / app.zoom_100 * 100.0);
+  ImGui::SetItemTooltip(
+      "Mouse wheel zooms at the pointer, dragging moves the photo, double-click switches "
+      "between Fit and 100 %%");
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Fit (Ctrl+0)")) {
+    app.view = {};
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton("100% (Ctrl+1)")) {
+    app.view.zoom = app.zoom_100;  // around the current centre
+  }
   ImGui::Text("Render: %.1f ms%s", app.render_ms, app.preview.busy() ? " (rendering...)" : "");
   if (!app.render_error.empty()) {
     ImGui::TextWrapped("Error: %s", app.render_error.c_str());
@@ -875,13 +893,38 @@ void draw_preview(App& app) {
   if (app.texture != 0) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 area = ImGui::GetContentRegionAvail();
-    // The canvas takes the mouse (crop handles); the image is drawn under it.
-    ImGui::InvisibleButton("canvas", ImVec2(std::max(area.x, 1.0F), std::max(area.y, 1.0F)));
+    // The canvas takes the mouse (zoom, pan, crop handles); the image is
+    // drawn under it and clipped to the area.
+    ImGui::InvisibleButton("canvas", ImVec2(std::max(area.x, 1.0F), std::max(area.y, 1.0F)),
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
     const ViewArea view_area{.image_width = static_cast<double>(app.texture_width),
                              .image_height = static_cast<double>(app.texture_height),
                              .area_width = area.x,
                              .area_height = area.y};
-    const ScreenRect shown = image_rect(PreviewView{}, view_area);
+    // The texture is the preview; the photo is 1 / preview_scale times wider.
+    app.zoom_100 = actual_pixels_zoom(view_area, static_cast<double>(app.texture_width) / app.preview_scale);
+    const double max_zoom = std::max(app.zoom_100 * 4.0, 4.0);  // up to 400 %
+    const ImGuiIO& io = ImGui::GetIO();
+    const double mouse_x = io.MousePos.x - origin.x;
+    const double mouse_y = io.MousePos.y - origin.y;
+    if (ImGui::IsItemHovered() && io.MouseWheel != 0.0F) {
+      app.view = zoom_view(app.view, view_area, std::pow(1.2, io.MouseWheel), mouse_x, mouse_y, max_zoom);
+    }
+    // Left drag pans, except in the crop tool, where it moves the frame;
+    // the middle button pans always.
+    const bool panning = ImGui::IsItemActive() && (ImGui::IsMouseDown(ImGuiMouseButton_Middle) || !app.cropping);
+    if (panning && (io.MouseDelta.x != 0.0F || io.MouseDelta.y != 0.0F)) {
+      app.view = pan_view(app.view, view_area, io.MouseDelta.x, io.MouseDelta.y, max_zoom);
+    }
+    if (!app.cropping && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      app.view = app.view.zoom > 1.0 ? PreviewView{}
+                                     : zoom_view(app.view, view_area, app.zoom_100, mouse_x, mouse_y, max_zoom);
+    }
+    app.view = clamp_view(app.view, view_area, max_zoom);  // the window or image may have changed size
+    if (!app.cropping && ImGui::IsItemHovered() && app.view.zoom > 1.0) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    const ScreenRect shown = image_rect(app.view, view_area);
     const ImVec2 p0{origin.x + static_cast<float>(shown.x), origin.y + static_cast<float>(shown.y)};
     const ImVec2 size{static_cast<float>(shown.width), static_cast<float>(shown.height)};
     ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -1026,6 +1069,12 @@ int run_gui(const std::string& initial_file) {
       if (!ImGui::GetIO().WantTextInput) {
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) {
           browse_for_raw(app);
+        }
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_0)) {
+          app.view = {};
+        }
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_1)) {
+          app.view.zoom = app.zoom_100;
         }
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
           undo(app);
