@@ -80,6 +80,16 @@ class PreviewRenderer {
     session_ = std::make_unique<engine::DevelopSession>(std::move(preview));
   }
 
+  /// Drops the session and its cached stages (memory of a full photo).
+  void close() {
+    stop();
+    session_.reset();
+    const std::scoped_lock lock{mutex_};
+    latest_.reset();
+  }
+
+  [[nodiscard]] bool is_open() const noexcept { return session_ != nullptr; }
+
   /// Cancels the running render (if any) and starts one with `settings`.
   void request(const pipeline::DevelopSettings& settings) {
     if (session_ == nullptr) {
@@ -163,6 +173,18 @@ struct App {
   GLuint texture = 0;
   int texture_width = 0;
   int texture_height = 0;
+  // Full-resolution render for zooming past the preview's own pixels. The
+  // session is opened at the first such zoom (it holds a full photo).
+  PreviewRenderer detail;
+  bool preview_magnified = false;  // last frame showed a preview pixel larger than a screen pixel
+  bool detail_requested = false;
+  SliderState detail_sliders;  // settings of the last detail request
+  std::shared_ptr<const pipeline::RgbImage> last_detail;
+  SliderState last_detail_sliders;  // settings last_detail was rendered with
+  GLuint detail_texture = 0;
+  int detail_width = 0;
+  int detail_height = 0;
+  double detail_ms = 0.0;
   Histogram histogram{};
   double render_ms = 0.0;
   std::string render_error;
@@ -208,6 +230,9 @@ void open_file(App& app) {
   app.history.clear();
   app.cropping = false;
   app.view = {};
+  app.detail.close();  // the full-resolution session belongs to the old photo
+  app.detail_requested = false;
+  app.last_detail.reset();
   // Settings saved next to the photo come back when it is opened again.
   app.sliders = SliderState{};
   app.settings_message.clear();
@@ -302,30 +327,50 @@ void paste_settings(App& app) {
   }
 }
 
-void upload_texture(App& app, const pipeline::RgbImage& image) {
-  const std::size_t w = image.width();
-  const std::size_t h = image.height();
-  const std::vector<std::uint8_t> rgba = to_rgba8(image, app.show_clipping);
-  if (app.texture == 0) {
-    glGenTextures(1, &app.texture);
+/// Uploads an image into texture `id` (created if 0). False, and nothing
+/// uploaded, when the GPU cannot hold a texture that large.
+bool upload_rgb(GLuint& id, int& width, int& height, const pipeline::RgbImage& image, bool show_clipping) {
+  GLint max_side = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_side);
+  if (std::cmp_greater(image.width(), max_side) || std::cmp_greater(image.height(), max_side)) {
+    return false;
   }
-  glBindTexture(GL_TEXTURE_2D, app.texture);
+  const std::vector<std::uint8_t> rgba = to_rgba8(image, show_clipping);
+  if (id == 0) {
+    glGenTextures(1, &id);
+  }
+  glBindTexture(GL_TEXTURE_2D, id);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGBA,
-               GL_UNSIGNED_BYTE, rgba.data());
-  app.texture_width = static_cast<int>(w);
-  app.texture_height = static_cast<int>(h);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(image.width()), static_cast<GLsizei>(image.height()), 0,
+               GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  width = static_cast<int>(image.width());
+  height = static_cast<int>(image.height());
+  return true;
 }
 
-/// Turns the clipping warning on or off; the last preview is uploaded again,
+void upload_texture(App& app, const pipeline::RgbImage& image) {
+  upload_rgb(app.texture, app.texture_width, app.texture_height, image, app.show_clipping);
+}
+
+/// The full-resolution image, unless the GPU cannot take it (then the
+/// preview stays on screen).
+void upload_detail(App& app) {
+  if (app.last_detail != nullptr &&
+      !upload_rgb(app.detail_texture, app.detail_width, app.detail_height, *app.last_detail, app.show_clipping)) {
+    app.last_detail.reset();
+  }
+}
+
+/// Turns the clipping warning on or off; the last images are uploaded again,
 /// no new render is needed.
 void set_show_clipping(App& app, bool show) {
   app.show_clipping = show;
   if (app.last_preview != nullptr) {
     upload_texture(app, *app.last_preview);
   }
+  upload_detail(app);
 }
 
 void start_export(App& app) {
@@ -861,6 +906,11 @@ void draw_controls(App& app) {
     app.view.zoom = app.zoom_100;  // around the current centre
   }
   ImGui::Text("Render: %.1f ms%s", app.render_ms, app.preview.busy() ? " (rendering...)" : "");
+  if (app.preview_magnified) {
+    ImGui::Text("Full resolution: %s", app.detail.busy() ? "rendering..." : "shown");
+    ImGui::SetItemTooltip("Zoomed past the preview, the whole photo is rendered at full resolution (%.0f ms)",
+                          app.detail_ms);
+  }
   if (!app.render_error.empty()) {
     ImGui::TextWrapped("Error: %s", app.render_error.c_str());
   }
@@ -928,7 +978,13 @@ void draw_preview(App& app) {
     const ImVec2 p0{origin.x + static_cast<float>(shown.x), origin.y + static_cast<float>(shown.y)};
     const ImVec2 size{static_cast<float>(shown.width), static_cast<float>(shown.height)};
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddImage(static_cast<ImTextureID>(app.texture), p0, ImVec2(p0.x + size.x, p0.y + size.y));
+    // A preview pixel larger than a screen pixel looks soft: the full-
+    // resolution render takes over once it matches what is on screen.
+    app.preview_magnified = shown.width > static_cast<double>(app.texture_width) * 1.05;
+    const bool use_detail = app.preview_magnified && app.last_detail != nullptr && app.detail_texture != 0 &&
+                            app.last_detail_sliders == app.rendered_sliders;
+    draw->AddImage(static_cast<ImTextureID>(use_detail ? app.detail_texture : app.texture), p0,
+                   ImVec2(p0.x + size.x, p0.y + size.y));
     if (app.cropping && !app.show_original) {
       draw_crop_tool(app, p0, size);
     }
@@ -1024,6 +1080,29 @@ int run_gui(const std::string& initial_file) {
         }
       }
 
+      // Zoomed past the preview's pixels: render the whole photo at full
+      // resolution too, once no slider or drag is in progress (a full render
+      // is slow, restarting it every frame would never finish).
+      const bool detail_wanted = app.raw != nullptr && app.preview_magnified;
+      if (detail_wanted && !ImGui::IsAnyItemActive() && (!app.detail_requested || app.detail_sliders != shown)) {
+        if (!app.detail.is_open()) {
+          app.detail.open(io::RawImage{*app.raw});
+        }
+        app.detail.stop();
+        (void)app.detail.take();  // a result of the old settings may be waiting
+        app.detail_sliders = shown;
+        app.detail_requested = true;
+        app.detail.request(to_settings(shown));  // filter_scale 1: the real filters
+      }
+      if (auto result = app.detail.take()) {
+        app.detail_ms = result->milliseconds;
+        if (result->image != nullptr) {
+          app.last_detail = result->image;
+          app.last_detail_sliders = app.detail_sliders;
+          upload_detail(app);
+        }
+      }
+
       ImGui_ImplOpenGL3_NewFrame();
       ImGui_ImplGlfw_NewFrame();
       ImGui::NewFrame();
@@ -1116,11 +1195,14 @@ int run_gui(const std::string& initial_file) {
     }
 
     app.preview.stop();
+    app.detail.stop();
     if (app.export_task != nullptr) {
       app.export_task->wait();  // finish writing the file
     }
-    if (app.texture != 0) {
-      glDeleteTextures(1, &app.texture);
+    for (GLuint* id : {&app.texture, &app.detail_texture}) {
+      if (*id != 0) {
+        glDeleteTextures(1, id);
+      }
     }
     glfwSetWindowUserPointer(window, nullptr);
   }
