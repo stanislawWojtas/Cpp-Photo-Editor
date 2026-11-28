@@ -1,0 +1,20 @@
+# Build trees (one per CMake preset)
+/build/
+/out/
+/cmake-build-*/
+
+# vcpkg
+/vcpkg_installed/
+
+# Local overrides
+CMakeUserPresets.json
+
+# IDEs
+/.idea/
+/.vs/
+/.vscode/
+*.user
+
+# OS
+.DS_Store
+Thumbs.db
