@@ -33,6 +33,14 @@ else()
   endif()
 endif()
 
+# The sRGB gamma table and colour matrices are computed at compile time;
+# raise the constant-evaluation budget above the compilers' defaults.
+if(MSVC)
+  target_compile_options(rawdev_options INTERFACE /constexpr:steps10000000)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  target_compile_options(rawdev_options INTERFACE -fconstexpr-steps=10000000)
+endif()
+
 # AVX2 only makes sense on x86-64; Apple Silicon and other ARM targets skip it.
 set(RAWDEV_IS_X86_64 OFF)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64)$")

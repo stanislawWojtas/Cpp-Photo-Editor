@@ -1,9 +1,10 @@
 // Primary module interface of rawdev.io.
 //
-// Stage 2: loading RAW files through LibRaw into RawDev's own data
-// structures. LibRaw is used only to decode the file and read metadata; it
-// never leaks into this interface, so the rest of the program does not see
-// any LibRaw type. Every failure is reported through std::expected.
+// Loading RAW files through LibRaw into RawDev's own data structures (stage
+// 2) and exporting developed images as JPEG, 16-bit PNG and 16-bit TIFF with
+// an embedded sRGB ICC profile (stage 3). LibRaw, libjpeg, libpng and libtiff
+// never leak into this interface. Every failure is reported through
+// std::expected.
 
 module;
 
@@ -229,6 +230,53 @@ struct RawImage {
 
 /// Version of the LibRaw library RawDev was built against, e.g. "0.22.2-Release".
 [[nodiscard]] std::string_view libraw_version() noexcept;
+
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+
+enum class ImageFormat : std::uint8_t {
+  /// 8-bit baseline JPEG.
+  Jpeg,
+  /// 16-bit per channel PNG.
+  Png16,
+  /// 16-bit per channel TIFF, deflate compressed.
+  Tiff16,
+};
+
+/// Format chosen by file extension (.jpg/.jpeg, .png, .tif/.tiff, any case).
+[[nodiscard]] std::optional<ImageFormat> format_from_extension(const std::filesystem::path& path);
+
+struct ExportOptions {
+  ImageFormat format = ImageFormat::Jpeg;
+  /// JPEG quality 1-100.
+  int jpeg_quality = 92;
+};
+
+enum class ExportErrorCode : std::uint8_t {
+  EmptyImage,
+  InvalidOptions,
+  EncodeFailed,
+  WriteFailed,
+};
+
+struct ExportError {
+  ExportErrorCode code{};
+  std::string message;
+};
+
+/// Encodes gamma-encoded sRGB in [0, 1] (values are clamped) into the file
+/// format, with the sRGB ICC profile embedded.
+[[nodiscard]] std::expected<std::vector<std::byte>, ExportError> encode_image(const core::Image<float, 3>& srgb,
+                                                                              const ExportOptions& options);
+
+/// encode_image() and write the bytes to path (Unicode paths supported).
+[[nodiscard]] std::expected<void, ExportError> export_image(const core::Image<float, 3>& srgb,
+                                                            const std::filesystem::path& path,
+                                                            const ExportOptions& options);
+
+/// ICC v2 display profile for sRGB (IEC 61966-2-1), built by hand.
+[[nodiscard]] std::vector<std::byte> srgb_icc_profile();
 
 }  // namespace rawdev::io
 
