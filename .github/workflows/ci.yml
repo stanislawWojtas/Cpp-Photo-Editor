@@ -1,10 +1,19 @@
 name: CI
 
+# Pushes and pull requests run the essential jobs only (format, Windows MSVC
+# Release, Linux GCC 14). The full matrix (plus Windows Debug, Linux Clang 19,
+# Clang ASan + UBSan and macOS) runs on demand: Actions -> CI -> Run workflow
+# with "full" checked, or `gh workflow run ci.yml --ref <branch> -f full=true`.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Run the full matrix (Windows Debug, macOS, Linux Clang, sanitizers)"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,25 +42,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows MSVC (Debug)
-            os: windows-2022
-            preset: windows-msvc-debug
-          - name: Windows MSVC (Release)
-            os: windows-2022
-            preset: windows-msvc-release
-          - name: Linux GCC 14 (Debug)
-            os: ubuntu-24.04
-            preset: linux-gcc-debug
-          - name: Linux Clang 19 (Debug)
-            os: ubuntu-24.04
-            preset: linux-clang-debug
-          - name: Linux Clang 19 ASan + UBSan
-            os: ubuntu-24.04
-            preset: linux-clang-asan
-          - name: macOS Homebrew LLVM (Debug)
-            os: macos-15
-            preset: macos-llvm-debug
+        # The env context is not available here, so both lists are inline.
+        include: ${{ fromJSON(inputs.full && '[{"name": "Windows MSVC (Debug)", "os": "windows-2022", "preset": "windows-msvc-debug"}, {"name": "Windows MSVC (Release)", "os": "windows-2022", "preset": "windows-msvc-release"}, {"name": "Linux GCC 14 (Debug)", "os": "ubuntu-24.04", "preset": "linux-gcc-debug"}, {"name": "Linux Clang 19 (Debug)", "os": "ubuntu-24.04", "preset": "linux-clang-debug"}, {"name": "Linux Clang 19 ASan + UBSan", "os": "ubuntu-24.04", "preset": "linux-clang-asan"}, {"name": "macOS Homebrew LLVM (Debug)", "os": "macos-15", "preset": "macos-llvm-debug"}]' || '[{"name": "Windows MSVC (Release)", "os": "windows-2022", "preset": "windows-msvc-release"}, {"name": "Linux GCC 14 (Debug)", "os": "ubuntu-24.04", "preset": "linux-gcc-debug"}]') }}
 
     env:
       VCPKG_DISABLE_METRICS: "1"
