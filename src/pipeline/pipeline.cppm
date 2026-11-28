@@ -285,6 +285,32 @@ struct OrientationStage {
   void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
 };
 
+struct StraightenParams {
+  /// Rotation in degrees, positive = clockwise.
+  double degrees = 0.0;
+};
+
+/// Size of a width x height image straightened by `degrees`: the largest
+/// centred rectangle with the same aspect ratio that the rotated image covers
+/// completely (no empty corners). At least 1 x 1.
+[[nodiscard]] std::array<std::size_t, 2> straightened_size(std::size_t width, std::size_t height,
+                                                           double degrees) noexcept;
+
+/// Rotates the image by any angle around its centre (bilinear sampling) and
+/// crops it to straightened_size, as a tilted horizon is fixed. Output must
+/// be a different object than the input; a region of the output may read
+/// from anywhere in the input.
+struct StraightenStage {
+  using Input = RgbImage;
+  using Output = RgbImage;
+  using Params = StraightenParams;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 0; }
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
 /// The orientation that shows the image as `orientation` does and then turns
 /// it by `quarter_turns` x 90 degrees clockwise (negative: anticlockwise), so
 /// the user's rotation needs no stage of its own. Every EXIF orientation is a
@@ -303,6 +329,7 @@ static_assert(TileableStage<BlackLevelStage>);
 static_assert(TileableStage<BilinearDemosaicStage>);
 static_assert(TileableStage<FusedPointStage>);
 static_assert(TileableStage<OrientationStage>);
+static_assert(TileableStage<StraightenStage>);
 
 // ---------------------------------------------------------------------------
 // Filters (stage 6), on the gamma-encoded output
