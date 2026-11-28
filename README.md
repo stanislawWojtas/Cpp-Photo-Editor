@@ -117,7 +117,7 @@ rawdev --gui zdjecie.cr3    # okno od razu z tym zdjęciem
   i odcień), kontrast, odzyskiwanie świateł, cienie, światła, nasycenie. **Detail**: odszumianie, wyostrzanie
   (siła, promień).
 * **Suwaki**: obok każdego jest pole, w które można wpisać dokładną wartość. Podwójne kliknięcie nazwy suwaka
-  przywraca wartość domyślną. Nazwa zmienionego suwaka jest pomarańczowa.
+  przywraca wartość domyślną. Nazwa suwaka lub checkboxa, który różni się od wartości domyślnej, jest pomarańczowa.
 * **Preview**: *Show original* (klawisz `\`) pokazuje zdjęcie bez twoich zmian, do porównania przed/po. *Show
   clipping* (klawisz `J`) zaznacza przepalone światła na czerwono i czarne cienie na niebiesko. Pod spodem czas
   ostatniego renderu w ms i histogram RGB. Ruch suwaka przerywa trwający render, więc okno się nie blokuje.

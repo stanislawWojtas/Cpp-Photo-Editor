@@ -376,7 +376,7 @@ void draw_help(App& app) {
     ImGui::Separator();
     ImGui::TextWrapped(
         "Sliders: type an exact value in the field next to a slider; double-click its name to reset it. "
-        "Changed sliders have orange names.");
+        "Sliders and checkboxes that differ from the default have orange names.");
     ImGui::TextWrapped(
         "Show original (\\ key) shows the photo without your edits. Show clipping (J key) marks highlights "
         "without detail red and pure black shadows blue.");
@@ -417,6 +417,9 @@ void draw_histogram(const App& app) {
   ImGui::Dummy(size);
 }
 
+/// Label colour of a setting that differs from its default.
+constexpr ImU32 changed_color = IM_COL32(255, 196, 80, 255);
+
 /// A slider with a text field next to it for typing an exact value, then the
 /// label. Both edit the same value; a typed value is clamped to the range
 /// once the field loses focus. Double-clicking the label restores the
@@ -445,7 +448,7 @@ void slider_row(const char* label, SliderState& sliders, float SliderState::*mem
   // A changed slider has a coloured label, so the edits are visible at a glance.
   const bool changed = value != default_value;
   if (changed) {
-    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 196, 80, 255));
+    ImGui::PushStyleColor(ImGuiCol_Text, changed_color);
   }
   ImGui::TextUnformatted(label);
   if (changed) {
@@ -455,9 +458,29 @@ void slider_row(const char* label, SliderState& sliders, float SliderState::*mem
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       value = default_value;
     }
-    ImGui::SetTooltip("Double-click to reset to %g", static_cast<double>(default_value));
+    if (changed) {
+      ImGui::SetTooltip("Changed: the default is %g. Double-click to reset.", static_cast<double>(default_value));
+    } else {
+      ImGui::SetTooltip("Default value (%g).", static_cast<double>(default_value));
+    }
   }
   ImGui::PopID();
+}
+
+/// A develop checkbox; its label is orange when it differs from the default,
+/// like the sliders, so "all labels white" really means the default look.
+void checkbox_row(const char* label, SliderState& sliders, bool SliderState::*member) {
+  bool& value = sliders.*member;
+  const bool default_value = SliderState{}.*member;
+  const bool changed = value != default_value;
+  if (changed) {
+    ImGui::PushStyleColor(ImGuiCol_Text, changed_color);
+  }
+  ImGui::Checkbox(label, &value);
+  if (changed) {
+    ImGui::PopStyleColor();
+  }
+  ImGui::SetItemTooltip("%s (the default is %s).", changed ? "Changed" : "Default value", default_value ? "on" : "off");
 }
 
 // ---------------------------------------------------------------------------
@@ -608,6 +631,7 @@ void draw_controls(App& app) {
   }
 
   ImGui::SeparatorText("Develop");
+  ImGui::TextDisabled("Orange = changed. Double-click a name to reset.");
   // The sliders would change nothing visible while the original is shown.
   ImGui::BeginDisabled(app.show_original);
   auto& s = app.sliders;
@@ -619,13 +643,13 @@ void draw_controls(App& app) {
                                exposure_min, exposure_max);
   }
   ImGui::EndDisabled();
-  ImGui::Checkbox("As shot white balance", &s.camera_white_balance);
+  checkbox_row("As shot white balance", s, &SliderState::camera_white_balance);
   ImGui::BeginDisabled(s.camera_white_balance);
   slider_row("Temperature (K)", s, &SliderState::temperature_k, temperature_min, temperature_max, "%.0f");
   slider_row("Tint", s, &SliderState::tint, -tint_limit, tint_limit, "%.0f");
   ImGui::EndDisabled();
   slider_row("Contrast", s, &SliderState::contrast, -contrast_limit, contrast_limit, "%.0f");
-  ImGui::Checkbox("Highlight recovery", &s.highlight_recovery);
+  checkbox_row("Highlight recovery", s, &SliderState::highlight_recovery);
   slider_row("Shadows", s, &SliderState::shadows, -tone_limit, tone_limit, "%.0f");
   slider_row("Highlights", s, &SliderState::highlights, -tone_limit, tone_limit, "%.0f");
   slider_row("Saturation", s, &SliderState::saturation, -tone_limit, tone_limit, "%.0f");
