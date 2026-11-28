@@ -164,6 +164,7 @@ struct App {
   std::shared_ptr<ExportStatus> export_status = std::make_shared<ExportStatus>();
   bool show_help = false;      // opened from the Help menu
   bool show_original = false;  // preview with the default settings (before/after)
+  bool show_clipping = false;  // clipped highlights red, clipped shadows blue
 };
 
 /// UTF-8 text of a path. path::string() converts to the ANSI code page on
@@ -253,7 +254,7 @@ void redo(App& app) {
 void upload_texture(App& app, const pipeline::RgbImage& image) {
   const std::size_t w = image.width();
   const std::size_t h = image.height();
-  const std::vector<std::uint8_t> rgba = to_rgba8(image, false);
+  const std::vector<std::uint8_t> rgba = to_rgba8(image, app.show_clipping);
   if (app.texture == 0) {
     glGenTextures(1, &app.texture);
   }
@@ -265,6 +266,15 @@ void upload_texture(App& app, const pipeline::RgbImage& image) {
                GL_UNSIGNED_BYTE, rgba.data());
   app.texture_width = static_cast<int>(w);
   app.texture_height = static_cast<int>(h);
+}
+
+/// Turns the clipping warning on or off; the last preview is uploaded again,
+/// no new render is needed.
+void set_show_clipping(App& app, bool show) {
+  app.show_clipping = show;
+  if (app.last_preview != nullptr) {
+    upload_texture(app, *app.last_preview);
+  }
 }
 
 void start_export(App& app) {
@@ -456,6 +466,10 @@ void draw_controls(App& app) {
   ImGui::SeparatorText("Preview");
   ImGui::Checkbox("Show original (\\)", &app.show_original);
   ImGui::SetItemTooltip("The photo with the default settings, without your edits");
+  if (bool show = app.show_clipping; ImGui::Checkbox("Show clipping (J)", &show)) {
+    set_show_clipping(app, show);
+  }
+  ImGui::SetItemTooltip("Red: highlights without detail. Blue: shadows that are pure black.");
   ImGui::Text("Render: %.1f ms%s", app.render_ms, app.preview.busy() ? " (rendering...)" : "");
   if (!app.render_error.empty()) {
     ImGui::TextWrapped("Error: %s", app.render_error.c_str());
@@ -638,6 +652,9 @@ int run_gui(const std::string& initial_file) {
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Backslash, false)) {
           app.show_original = !app.show_original;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_J, false)) {
+          set_show_clipping(app, !app.show_clipping);
         }
       }
       draw_help(app);
