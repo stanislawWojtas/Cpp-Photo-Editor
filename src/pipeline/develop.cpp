@@ -153,6 +153,9 @@ std::expected<FusedPointParams, PipelineError> point_params(const io::RawMetadat
   if (!(settings.exposure_ev >= -10.0 && settings.exposure_ev <= 10.0)) {
     return fail(PipelineErrorCode::InvalidExposure, "exposure must be between -10 and +10 EV");
   }
+  if (!(settings.saturation >= 0.0 && settings.saturation <= 2.0)) {
+    return fail(PipelineErrorCode::InvalidContrast, "saturation must be between 0 and 2");
+  }
   if (!(settings.contrast >= 0.25 && settings.contrast <= 4.0)) {
     return fail(PipelineErrorCode::InvalidContrast, "contrast must be between 0.25 and 4");
   }
@@ -164,7 +167,26 @@ std::expected<FusedPointParams, PipelineError> point_params(const io::RawMetadat
       std::in_place, FusedPointParams{.white_balance = *multipliers,
                                       .exposure_gain = static_cast<float>(std::exp2(settings.exposure_ev)),
                                       .camera_to_working = camera_to_rec2020(metadata),
-                                      .contrast = static_cast<float>(settings.contrast)}};
+                                      .contrast = static_cast<float>(settings.contrast),
+                                      .highlight_recovery = settings.highlight_recovery,
+                                      .saturation = static_cast<float>(settings.saturation),
+                                      .curve = ToneCurve::shadows_highlights(static_cast<float>(settings.shadows),
+                                                                             static_cast<float>(settings.highlights))}};
+}
+
+FilterPlan filter_plan(const DevelopSettings& settings) noexcept {
+  FilterPlan plan;
+  const double scale = std::clamp(settings.filter_scale, 0.05, 1.0);
+  if (settings.denoise > 0.0) {
+    const double strength = std::min(settings.denoise, 1.0);
+    plan.denoise = BilateralParams{.sigma_spatial = static_cast<float>(std::max((1.0 + (2.0 * strength)) * scale, 0.5)),
+                                   .sigma_range = static_cast<float>(0.02 + (0.08 * strength))};
+  }
+  if (settings.sharpen_amount > 0.0) {
+    plan.sharpen = UnsharpMaskParams{.amount = static_cast<float>(std::min(settings.sharpen_amount, 2.0)),
+                                     .sigma = static_cast<float>(std::max(settings.sharpen_radius * scale, 0.5))};
+  }
+  return plan;
 }
 
 std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw, const DevelopSettings& settings) {
@@ -181,12 +203,28 @@ std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw, const De
   try {
     SensorFrame frame;
     BlackLevelStage{}.process(raw.data, frame, *levels);
+    if (settings.remove_hot_pixels) {
+      SensorFrame cleaned;
+      HotPixelStage{}.process(frame, cleaned, {});
+      frame = std::move(cleaned);
+    }
 
     RgbImage rgb;
     BilinearDemosaicStage{}.process(frame, rgb, {});
     frame = SensorFrame{};  // release the mosaic early
 
     FusedPointStage{}.process(rgb, rgb, *points);
+    const FilterPlan filters = filter_plan(settings);
+    if (filters.denoise) {
+      RgbImage denoised;
+      BilateralStage{}.process(rgb, denoised, *filters.denoise);
+      rgb = std::move(denoised);
+    }
+    if (filters.sharpen) {
+      RgbImage sharpened;
+      UnsharpMaskStage{}.process(rgb, sharpened, *filters.sharpen);
+      rgb = std::move(sharpened);
+    }
 
     if (meta.orientation == io::Orientation::Normal) {
       return std::expected<RgbImage, PipelineError>{std::in_place, std::move(rgb)};

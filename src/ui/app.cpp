@@ -23,6 +23,7 @@
 #include <stop_token>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "rawdev/engine/cancellable_task.hpp"
@@ -76,9 +77,7 @@ class PreviewRenderer {
     stop();
     task_ = std::make_unique<engine::CancellableTask>([this, settings](std::stop_token token) {
       // Only this task touches the session while it runs.
-      session_->set_white_balance(settings.white_balance);
-      session_->set_exposure(settings.exposure_ev);
-      session_->set_contrast(settings.contrast);
+      session_->set_settings(settings);
       const std::int64_t start = engine::steady_now_ns();
       auto rendered = session_->render(token);
       PreviewResult result;
@@ -134,7 +133,9 @@ struct App {
   std::array<char, 1024> export_path{};
   std::string load_error;
   std::string camera;
-  std::shared_ptr<const io::RawImage> raw;  // full resolution, shared with export
+  std::shared_ptr<const io::RawImage> raw;                 // full resolution, shared with export
+  double preview_scale = 1.0;                              // preview width / full width (filter radii)
+  std::shared_ptr<const pipeline::RgbImage> last_preview;  // for Auto exposure
   SliderState sliders;
   SliderState rendered_sliders;
   bool render_pending = false;
@@ -149,6 +150,13 @@ struct App {
   std::shared_ptr<ExportStatus> export_status = std::make_shared<ExportStatus>();
   bool show_help = true;
 };
+
+/// UTF-8 text of a path. path::string() converts to the ANSI code page on
+/// Windows and throws for characters outside it (e.g. Polish letters).
+[[nodiscard]] std::string utf8(const std::filesystem::path& path) {
+  const std::u8string text = path.u8string();
+  return {text.begin(), text.end()};
+}
 
 void copy_to(std::array<char, 1024>& target, const std::string& text) {
   std::snprintf(target.data(), target.size(), "%s", text.c_str());
@@ -165,11 +173,16 @@ void open_file(App& app) {
   app.render_error.clear();
   app.camera = loaded->metadata.camera.normalized_make + " " + loaded->metadata.camera.normalized_model + ", " +
                std::to_string(loaded->metadata.size.width) + " x " + std::to_string(loaded->metadata.size.height);
-  app.preview.open(make_preview(*loaded, preview_max_side));
+  auto preview = make_preview(*loaded, preview_max_side);
+  const auto& preview_pixels = std::get<io::LinearRgbData>(preview.data).pixels;
+  app.preview_scale = loaded->metadata.size.width == 0 ? 1.0
+                                                       : static_cast<double>(preview_pixels.width()) /
+                                                             static_cast<double>(loaded->metadata.size.width);
+  app.preview.open(std::move(preview));
   app.raw = std::make_shared<const io::RawImage>(std::move(*loaded));
   auto output = path;
   output.replace_extension(".jpg");
-  copy_to(app.export_path, output.string());
+  copy_to(app.export_path, utf8(output));
   app.render_pending = true;
 }
 
@@ -222,7 +235,7 @@ void start_export(App& app) {
     } else if (const auto written = io::export_image(*image, output, {.format = format}); !written) {
       message = "Export failed: " + written.error().message;
     } else {
-      message = "Saved " + output.string();
+      message = "Saved " + utf8(output);
     }
     const std::scoped_lock lock{status->mutex};
     status->message = std::move(message);
@@ -247,6 +260,11 @@ void draw_help(App& app) {
     ImGui::TextWrapped("    the light colour (lower = warmer light corrected, image gets bluer) and Tint");
     ImGui::TextWrapped("    shifts green (-) or magenta (+).");
     ImGui::BulletText("Contrast: steeper or flatter tones around mid grey.");
+    ImGui::BulletText("Highlight recovery: rebuilds blown sky from the channels that are not clipped.");
+    ImGui::BulletText("Shadows / Highlights: lift or lower dark and bright tones (tone curve).");
+    ImGui::BulletText("Saturation: colour strength; Auto: exposure from the histogram.");
+    ImGui::BulletText("Noise reduction (bilateral filter) and Sharpen (unsharp mask); the preview uses");
+    ImGui::TextWrapped("    smaller filter windows, the export the full ones.");
     ImGui::BulletText("Export: full resolution; .jpg (8 bit), .png or .tif (16 bit), sRGB.");
     ImGui::Separator();
     ImGui::TextWrapped(
@@ -298,12 +316,28 @@ void draw_controls(App& app) {
   ImGui::SeparatorText("Develop");
   auto& s = app.sliders;
   ImGui::SliderFloat("Exposure (EV)", &s.exposure_ev, exposure_min, exposure_max, "%.2f");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(app.last_preview == nullptr);
+  if (ImGui::SmallButton("Auto")) {
+    s.exposure_ev = std::clamp(s.exposure_ev + static_cast<float>(pipeline::auto_exposure_delta(*app.last_preview)),
+                               exposure_min, exposure_max);
+  }
+  ImGui::EndDisabled();
   ImGui::Checkbox("As shot white balance", &s.camera_white_balance);
   ImGui::BeginDisabled(s.camera_white_balance);
   ImGui::SliderFloat("Temperature (K)", &s.temperature_k, temperature_min, temperature_max, "%.0f");
   ImGui::SliderFloat("Tint", &s.tint, -tint_limit, tint_limit, "%.0f");
   ImGui::EndDisabled();
   ImGui::SliderFloat("Contrast", &s.contrast, -contrast_limit, contrast_limit, "%.0f");
+  ImGui::Checkbox("Highlight recovery", &s.highlight_recovery);
+  ImGui::SliderFloat("Shadows", &s.shadows, -tone_limit, tone_limit, "%.0f");
+  ImGui::SliderFloat("Highlights", &s.highlights, -tone_limit, tone_limit, "%.0f");
+  ImGui::SliderFloat("Saturation", &s.saturation, -tone_limit, tone_limit, "%.0f");
+
+  ImGui::SeparatorText("Detail");
+  ImGui::SliderFloat("Noise reduction", &s.denoise, 0.0F, 100.0F, "%.0f");
+  ImGui::SliderFloat("Sharpen", &s.sharpen, 0.0F, 100.0F, "%.0f");
+  ImGui::SliderFloat("Sharpen radius", &s.sharpen_radius, sharpen_radius_min, sharpen_radius_max, "%.1f px");
   if (ImGui::Button("Reset")) {
     s = SliderState{};
   }
@@ -400,13 +434,16 @@ int run_gui() {
       if (app.raw != nullptr && (app.render_pending || app.sliders != app.rendered_sliders)) {
         app.rendered_sliders = app.sliders;
         app.render_pending = false;
-        app.preview.request(to_settings(app.sliders));
+        auto settings = to_settings(app.sliders);
+        settings.filter_scale = app.preview_scale;  // smaller filter windows on the preview
+        app.preview.request(settings);
       }
       if (auto result = app.preview.take()) {
         app.render_ms = result->milliseconds;
         app.render_error = result->error;
         if (result->image != nullptr) {
           upload_texture(app, *result->image);
+          app.last_preview = result->image;
           app.histogram = result->histogram;
         }
       }

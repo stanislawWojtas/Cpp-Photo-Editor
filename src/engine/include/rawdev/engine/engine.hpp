@@ -166,6 +166,8 @@ class DevelopSession {
   void set_white_balance(const pipeline::WhiteBalanceSetting& setting);
   void set_exposure(double ev);
   void set_contrast(double contrast);
+  /// Replaces every setting at once (one invalidation).
+  void set_settings(const pipeline::DevelopSettings& settings);
   [[nodiscard]] const pipeline::DevelopSettings& settings() const noexcept;
 
   void set_thread_count(std::size_t threads);

@@ -19,7 +19,9 @@ add_executable(
   cli_test.cpp
   develop_reference_test.cpp
   engine_test.cpp
-  ui_test.cpp)
+  ui_test.cpp
+  tone_filters_test.cpp
+  highlight_sample_test.cpp)
 
 # RAW samples from scripts/fetch_test_data.cmake; RAWDEV_TEST_DATA_DIR in the
 # environment overrides this location at run time.
