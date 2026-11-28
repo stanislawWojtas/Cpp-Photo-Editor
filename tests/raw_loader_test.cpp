@@ -111,6 +111,12 @@ void write_file(const fs::path& path, std::span<const std::byte> bytes) {
   return tiff.build();
 }
 
+/// GoogleTest-safe test name from a sample file name.
+[[nodiscard]] std::string test_name(std::string name) {
+  std::ranges::replace_if(name, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) == 0; }, '_');
+  return name;
+}
+
 /// LibRaw opened directly on a sample, as the reference for comparisons.
 [[nodiscard]] std::unique_ptr<LibRaw> open_reference(const fs::path& path) {
   auto raw = std::make_unique<LibRaw>();
@@ -292,15 +298,12 @@ TEST_P(BayerSampleTest, MatchesLibRawReference) {
   }
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    Cameras, BayerSampleTest,
-    ::testing::Values(BayerSample{"panasonic_dmc-lx7.rw2", "Panasonic"}, BayerSample{"canon_eos_r6.cr3", "Canon"},
-                      BayerSample{"sony_ilce-7s.arw", "Sony"}, BayerSample{"apple_iphone_xs_bayer.dng", "Apple"}),
-    [](const auto& info) {
-      std::string name = info.param.file;
-      std::ranges::replace_if(name, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) == 0; }, '_');
-      return name;
-    });
+INSTANTIATE_TEST_SUITE_P(Cameras, BayerSampleTest,
+                         ::testing::Values(BayerSample{"panasonic_dmc-lx7.rw2", "Panasonic"},
+                                           BayerSample{"canon_eos_r6.cr3", "Canon"},
+                                           BayerSample{"sony_ilce-7s.arw", "Sony"},
+                                           BayerSample{"apple_iphone_xs_bayer.dng", "Apple"}),
+                         [](const auto& test) { return test_name(test.param.file); });
 
 TEST(LoadRawSamples, IphoneBayerDngIsDetectedAsBayer) {
   const auto path = rawdev::test::sample("apple_iphone_xs_bayer.dng");
@@ -357,11 +360,6 @@ TEST_P(TruncatedSampleTest, TruncatedFileIsCorrupt) {
 INSTANTIATE_TEST_SUITE_P(Cameras, TruncatedSampleTest,
                          ::testing::Values("panasonic_dmc-lx7.rw2", "canon_eos_r6.cr3", "sony_ilce-7s.arw",
                                            "apple_iphone_xs_bayer.dng"),
-                         [](const auto& info) {
-                           std::string name = info.param;
-                           std::ranges::replace_if(
-                               name, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) == 0; }, '_');
-                           return name;
-                         });
+                         [](const auto& test) { return test_name(test.param); });
 
 }  // namespace
