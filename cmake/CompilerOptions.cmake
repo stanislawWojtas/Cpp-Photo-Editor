@@ -39,6 +39,11 @@ if(MSVC)
   target_compile_options(rawdev_options INTERFACE /constexpr:steps10000000)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(rawdev_options INTERFACE -fconstexpr-steps=10000000)
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # Importing several RAWDev modules exhausts GCC 14's source-location space
+  # ("unable to represent further imported source locations", then an
+  # internal compiler error); larger location maps avoid it.
+  target_compile_options(rawdev_options INTERFACE -flarge-source-files)
 endif()
 
 # AVX2 only makes sense on x86-64; Apple Silicon and other ARM targets skip it.

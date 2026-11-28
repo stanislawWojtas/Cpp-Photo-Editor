@@ -34,6 +34,9 @@ namespace {
 // First measurement (Windows MSVC, LibRaw 0.22.2), 16-bit output:
 //   Panasonic RW2 74.6 dB, Sony ARW 81.5 dB, Nikon NEF 83.8 dB,
 //   Canon CR3 80.8 dB, iPhone XS DNG 78.3 dB, iPhone 12 Pro ProRAW 83.7 dB.
+// Stage 4 moved white balance after demosaicing (so demosaicing is cached
+// once per file); only clipped highlights change: iPhone XS 70.7 dB, Sony
+// 80.9 dB, Nikon 83.3 dB, the others unchanged.
 // The remaining difference comes from dcraw's integer arithmetic and its
 // slightly different XYZ -> sRGB table. 60 dB means an RMS error of 0.1 %
 // (a quarter of an 8-bit step): far below anything visible, yet any real

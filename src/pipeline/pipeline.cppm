@@ -3,19 +3,27 @@
 // Stage 3: the base development pipeline, every algorithm written by hand.
 //
 //   RAW (uint16) --BlackLevelStage--> normalised float [0, 1]
-//                --WhiteBalanceStage--> white balanced, clipped at 1
 //                --BilinearDemosaicStage--> camera RGB (skipped for ProRAW)
-//                --ColorMatrixStage--> linear Rec.2020 (working space)
-//                --OutputEncodeStage--> sRGB, gamma encoded through a constexpr LUT
+//                --FusedPointStage--> white balance, exposure, camera -> Rec.2020,
+//                                     Rec.2020 -> sRGB and the sRGB curve in one pass
 //                --OrientationStage--> rotated/mirrored as shot
 //
+// White balance comes after demosaicing so that the demosaiced image does
+// not depend on any user setting and can be cached once per file (stage 4).
+// For bilinear interpolation the result is the same except in clipped
+// highlights. The separate WhiteBalanceStage, ColorMatrixStage and
+// OutputEncodeStage do the same work as FusedPointStage in three passes;
+// they remain as the unfused reference for tests and benchmarks.
+//
 // Each stage is its own type with its own Params and satisfies the
-// PipelineStage concept: stage.process(input, output, params).
+// PipelineStage concept: stage.process(input, output, params). Stages the
+// engine can split into tiles also satisfy TileableStage.
 
 module;
 
 #include <array>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -63,6 +71,20 @@ concept PipelineStage =
       { stage.process(in, out, params) } -> std::same_as<void>;
     };
 
+/// A stage that can process an image tile by tile: prepare() sizes the
+/// output once, process_region() fills one region of it and may be called
+/// for disjoint regions from several threads at once. `radius` is how far
+/// outside its region a stage reads its input (the tile margin).
+template <typename Stage>
+concept TileableStage =
+    PipelineStage<Stage> && requires(const Stage& stage, const typename Stage::Input& in, typename Stage::Output& out,
+                                     const typename Stage::Params& params, const core::Region& region) {
+      { Stage::radius } -> std::convertible_to<std::size_t>;
+      { stage.prepare(in, out, params) } -> std::same_as<void>;
+      { stage.output_region(in, params) } -> std::same_as<core::Region>;
+      { stage.process_region(in, out, params, region) } -> std::same_as<void>;
+    };
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -72,6 +94,8 @@ enum class PipelineErrorCode : std::uint8_t {
   InvalidLevels,
   /// White balance setting out of range (non-positive multiplier, temperature outside 2000-25000 K).
   InvalidWhiteBalance,
+  /// Exposure outside -10 .. +10 EV.
+  InvalidExposure,
   OutOfMemory,
 };
 
@@ -95,7 +119,11 @@ struct BlackLevelStage {
   using Input = io::SensorData;
   using Output = SensorFrame;
   using Params = BlackLevelParams;
+  static constexpr std::size_t radius = 0;
   void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
 };
 
 struct WhiteBalanceParams {
@@ -121,7 +149,11 @@ struct BilinearDemosaicStage {
   using Input = SensorFrame;
   using Output = RgbImage;
   using Params = BilinearDemosaicParams;
+  static constexpr std::size_t radius = 1;
   void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
 };
 
 struct ColorMatrixParams {
@@ -147,6 +179,30 @@ struct OutputEncodeStage {
   void process(const Input& in, Output& out, const Params& params) const;
 };
 
+struct FusedPointParams {
+  /// R, G, B white balance multipliers; each channel is clipped at 1 after them.
+  std::array<float, 3> white_balance{1.0F, 1.0F, 1.0F};
+  /// Linear gain from the exposure setting (2^EV), applied after the clip.
+  float exposure_gain = 1.0F;
+  /// White-balanced camera RGB -> linear Rec.2020.
+  core::Matrix3 camera_to_working = core::identity3();
+};
+
+/// Every per-pixel operation after demosaicing in a single pass: white
+/// balance and clip, exposure, camera -> Rec.2020, Rec.2020 -> sRGB, clip and
+/// the sRGB curve. The loops run over contiguous plane rows so the compiler
+/// can vectorise them. Works in place.
+struct FusedPointStage {
+  using Input = RgbImage;
+  using Output = RgbImage;
+  using Params = FusedPointParams;
+  static constexpr std::size_t radius = 0;
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
 struct OrientationParams {
   io::Orientation orientation = io::Orientation::Normal;
 };
@@ -157,7 +213,12 @@ struct OrientationStage {
   using Input = RgbImage;
   using Output = RgbImage;
   using Params = OrientationParams;
+  static constexpr std::size_t radius = 0;
   void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  /// Regions of this stage are regions of the (possibly rotated) output.
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
 };
 
 static_assert(PipelineStage<BlackLevelStage>);
@@ -166,6 +227,11 @@ static_assert(PipelineStage<BilinearDemosaicStage>);
 static_assert(PipelineStage<ColorMatrixStage>);
 static_assert(PipelineStage<OutputEncodeStage>);
 static_assert(PipelineStage<OrientationStage>);
+static_assert(PipelineStage<FusedPointStage>);
+static_assert(TileableStage<BlackLevelStage>);
+static_assert(TileableStage<BilinearDemosaicStage>);
+static_assert(TileableStage<FusedPointStage>);
+static_assert(TileableStage<OrientationStage>);
 
 // ---------------------------------------------------------------------------
 // Parameters resolved from metadata
@@ -210,7 +276,16 @@ using WhiteBalanceSetting =
 
 struct DevelopSettings {
   WhiteBalanceSetting white_balance = AsShotWhiteBalance{};
+  /// Exposure correction in EV (-10 .. +10).
+  double exposure_ev = 0.0;
 };
+
+/// Parameters of the fused point stage for a file and its settings.
+[[nodiscard]] std::expected<FusedPointParams, PipelineError> point_params(const io::RawMetadata& metadata,
+                                                                          const DevelopSettings& settings);
+
+/// White level must be above the black level; returns the error otherwise.
+[[nodiscard]] std::expected<BlackLevelParams, PipelineError> black_level_params(const io::RawMetadata& metadata);
 
 /// Runs every stage. The result is gamma-encoded sRGB in [0, 1], upright.
 [[nodiscard]] std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw,

@@ -164,7 +164,18 @@ void on_png_warning(png_structp /*png*/, png_const_charp /*text*/) {}
 void on_png_write(png_structp png, png_bytep data, png_size_t length) {
   auto* context = static_cast<PngContext*>(png_get_io_ptr(png));
   const auto* bytes = reinterpret_cast<const std::byte*>(data);
-  context->output->insert(context->output->end(), bytes, bytes + length);
+  // No C++ exception may unwind through libpng's C frames: report running out
+  // of memory through png_error, which longjmps to run_png's handler. The
+  // longjmp happens after the catch block has been left.
+  bool out_of_memory = false;
+  try {
+    context->output->insert(context->output->end(), bytes, bytes + length);
+  } catch (const std::bad_alloc&) {
+    out_of_memory = true;
+  }
+  if (out_of_memory) {
+    png_error(png, "out of memory while writing the PNG");
+  }
 }
 
 void on_png_flush(png_structp /*png*/) {}
@@ -236,7 +247,14 @@ tmsize_t tiff_write(thandle_t handle, void* buffer, tmsize_t size) {
   auto* memory = static_cast<TiffMemory*>(handle);
   const auto count = static_cast<std::size_t>(size);
   if (memory->position + count > memory->data.size()) {
-    memory->data.resize(memory->position + count);
+    // No C++ exception may unwind through libtiff's C frames: a short write
+    // makes libtiff report the error itself.
+    try {
+      memory->data.resize(memory->position + count);
+    } catch (const std::bad_alloc&) {
+      memory->error = "out of memory while writing the TIFF";
+      return -1;
+    }
   }
   std::memcpy(memory->data.data() + memory->position, buffer, count);
   memory->position += count;
