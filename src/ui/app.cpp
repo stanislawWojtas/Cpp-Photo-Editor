@@ -387,7 +387,15 @@ void slider_row(const char* label, SliderState& sliders, float SliderState::*mem
     value = std::clamp(value, min, max);
   }
   ImGui::SameLine(0.0F, style.ItemInnerSpacing.x);
+  // A changed slider has a coloured label, so the edits are visible at a glance.
+  const bool changed = value != default_value;
+  if (changed) {
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 196, 80, 255));
+  }
   ImGui::TextUnformatted(label);
+  if (changed) {
+    ImGui::PopStyleColor();
+  }
   if (ImGui::IsItemHovered()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       value = default_value;
