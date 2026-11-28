@@ -148,6 +148,48 @@ class History {
   std::vector<std::vector<Edit>> redo_;
 };
 
+// ---------------------------------------------------------------------------
+// Crop tool (coordinates are fractions of the uncropped image, as CropRect)
+// ---------------------------------------------------------------------------
+
+/// What the mouse grabs in the crop tool.
+enum class CropHandle : std::uint8_t {
+  None,
+  Move,
+  Left,
+  Right,
+  Top,
+  Bottom,
+  TopLeft,
+  TopRight,
+  BottomLeft,
+  BottomRight
+};
+
+/// Smallest crop side, as a fraction of the image side.
+inline constexpr double min_crop_side = 0.02;
+
+/// The handle at point (x, y): a corner or an edge within the tolerances
+/// (fractions of the image width and height), else Move inside the crop,
+/// else None. Corners win over edges.
+[[nodiscard]] CropHandle crop_handle_at(const pipeline::CropRect& crop, double x, double y, double tolerance_x,
+                                        double tolerance_y) noexcept;
+
+/// The crop after dragging `handle` of `start` by (dx, dy). It stays inside
+/// the image and at least min_crop_side wide and tall. With aspect > 0 the
+/// crop keeps that width / height ratio in pixels; image_aspect is the
+/// image's width / height in pixels (the fractions are not square).
+[[nodiscard]] pipeline::CropRect drag_crop(const pipeline::CropRect& start, CropHandle handle, double dx, double dy,
+                                           double aspect, double image_aspect) noexcept;
+
+/// The largest crop with the pixel ratio `aspect` inside `crop`, centred on it.
+[[nodiscard]] pipeline::CropRect fit_crop_aspect(const pipeline::CropRect& crop, double aspect,
+                                                 double image_aspect) noexcept;
+
+/// The same part of the photo after it was turned by quarter_turns x 90
+/// degrees clockwise (negative: anticlockwise).
+[[nodiscard]] pipeline::CropRect turn_crop(const pipeline::CropRect& crop, int quarter_turns) noexcept;
+
 /// Small image for the live preview: the Bayer mosaic is binned 2x2 into
 /// one RGB pixel per CFA tile (no demosaicing needed), then box-averaged
 /// until the longer side is at most max_side. Linear RGB data (ProRAW) is

@@ -178,6 +178,184 @@ void History::clear() noexcept {
   redo_.clear();
 }
 
+// ---------------------------------------------------------------------------
+// Crop tool
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// The crop with left < right and top < bottom.
+[[nodiscard]] pipeline::CropRect ordered(const pipeline::CropRect& c) noexcept {
+  return {.left = std::min(c.left, c.right),
+          .top = std::min(c.top, c.bottom),
+          .right = std::max(c.left, c.right),
+          .bottom = std::max(c.top, c.bottom)};
+}
+
+[[nodiscard]] bool moves_left(CropHandle h) noexcept {
+  return h == CropHandle::Left || h == CropHandle::TopLeft || h == CropHandle::BottomLeft;
+}
+[[nodiscard]] bool moves_right(CropHandle h) noexcept {
+  return h == CropHandle::Right || h == CropHandle::TopRight || h == CropHandle::BottomRight;
+}
+[[nodiscard]] bool moves_top(CropHandle h) noexcept {
+  return h == CropHandle::Top || h == CropHandle::TopLeft || h == CropHandle::TopRight;
+}
+[[nodiscard]] bool moves_bottom(CropHandle h) noexcept {
+  return h == CropHandle::Bottom || h == CropHandle::BottomLeft || h == CropHandle::BottomRight;
+}
+
+/// Free drag: every moved edge on its own, inside the image, min size kept.
+[[nodiscard]] pipeline::CropRect drag_free(pipeline::CropRect c, CropHandle handle, double dx, double dy) noexcept {
+  if (handle == CropHandle::Move) {
+    const double w = c.right - c.left;
+    const double h = c.bottom - c.top;
+    c.left = std::clamp(c.left + dx, 0.0, 1.0 - w);
+    c.top = std::clamp(c.top + dy, 0.0, 1.0 - h);
+    return {.left = c.left, .top = c.top, .right = c.left + w, .bottom = c.top + h};
+  }
+  if (moves_left(handle)) {
+    c.left = std::clamp(c.left + dx, 0.0, c.right - min_crop_side);
+  }
+  if (moves_right(handle)) {
+    c.right = std::clamp(c.right + dx, c.left + min_crop_side, 1.0);
+  }
+  if (moves_top(handle)) {
+    c.top = std::clamp(c.top + dy, 0.0, c.bottom - min_crop_side);
+  }
+  if (moves_bottom(handle)) {
+    c.bottom = std::clamp(c.bottom + dy, c.top + min_crop_side, 1.0);
+  }
+  return c;
+}
+
+/// Width and height (fractions) with w / h = ratio, as close to (w, h) as
+/// the larger change allows, within (max_w, max_h) and at least the min side.
+[[nodiscard]] std::array<double, 2> fit_ratio(double w, double h, double ratio, double max_w, double max_h) noexcept {
+  if (w / ratio >= h) {
+    h = w / ratio;
+  } else {
+    w = h * ratio;
+  }
+  const double smallest_w = std::max(min_crop_side, min_crop_side * ratio);
+  if (w < smallest_w) {
+    w = smallest_w;
+    h = w / ratio;
+  }
+  if (w > max_w) {
+    w = max_w;
+    h = w / ratio;
+  }
+  if (h > max_h) {
+    h = max_h;
+    w = h * ratio;
+  }
+  return {w, h};
+}
+
+/// Drag with a fixed ratio (width / height in fractions). A corner keeps the
+/// opposite corner; an edge keeps the opposite edge and the centre across.
+[[nodiscard]] pipeline::CropRect drag_ratio(const pipeline::CropRect& c, CropHandle handle, double dx, double dy,
+                                            double ratio) noexcept {
+  const bool corner = (moves_left(handle) || moves_right(handle)) && (moves_top(handle) || moves_bottom(handle));
+  if (corner) {
+    const double ax = moves_left(handle) ? c.right : c.left;  // the corner that stays
+    const double ay = moves_top(handle) ? c.bottom : c.top;
+    const double mx = (moves_left(handle) ? c.left : c.right) + dx;
+    const double my = (moves_top(handle) ? c.top : c.bottom) + dy;
+    const double sx = moves_left(handle) ? -1.0 : 1.0;
+    const double sy = moves_top(handle) ? -1.0 : 1.0;
+    const auto [w, h] = fit_ratio(std::max(sx * (mx - ax), 0.0), std::max(sy * (my - ay), 0.0), ratio,
+                                  sx > 0 ? 1.0 - ax : ax, sy > 0 ? 1.0 - ay : ay);
+    return ordered({.left = ax, .top = ay, .right = ax + (sx * w), .bottom = ay + (sy * h)});
+  }
+  if (moves_left(handle) || moves_right(handle)) {
+    const double anchor = moves_left(handle) ? c.right : c.left;
+    const double sx = moves_left(handle) ? -1.0 : 1.0;
+    const double cy = (c.top + c.bottom) / 2.0;
+    const double edge = (moves_left(handle) ? c.left : c.right) + dx;
+    const auto [w, h] = fit_ratio(std::max(sx * (edge - anchor), 0.0), 0.0, ratio, sx > 0 ? 1.0 - anchor : anchor,
+                                  2.0 * std::min(cy, 1.0 - cy));
+    return ordered({.left = anchor, .top = cy - (h / 2.0), .right = anchor + (sx * w), .bottom = cy + (h / 2.0)});
+  }
+  const double anchor = moves_top(handle) ? c.bottom : c.top;
+  const double sy = moves_top(handle) ? -1.0 : 1.0;
+  const double cx = (c.left + c.right) / 2.0;
+  const double edge = (moves_top(handle) ? c.top : c.bottom) + dy;
+  // Height drives the size here: start from w = 0 so the height wins.
+  const auto [w, h] = fit_ratio(0.0, std::max(sy * (edge - anchor), 0.0), ratio, 2.0 * std::min(cx, 1.0 - cx),
+                                sy > 0 ? 1.0 - anchor : anchor);
+  return ordered({.left = cx - (w / 2.0), .top = anchor, .right = cx + (w / 2.0), .bottom = anchor + (sy * h)});
+}
+
+}  // namespace
+
+CropHandle crop_handle_at(const pipeline::CropRect& crop, double x, double y, double tolerance_x,
+                          double tolerance_y) noexcept {
+  const pipeline::CropRect c = ordered(crop);
+  if (x < c.left - tolerance_x || x > c.right + tolerance_x || y < c.top - tolerance_y || y > c.bottom + tolerance_y) {
+    return CropHandle::None;
+  }
+  const double to_left = std::abs(x - c.left);
+  const double to_right = std::abs(x - c.right);
+  const double to_top = std::abs(y - c.top);
+  const double to_bottom = std::abs(y - c.bottom);
+  // 0 = none, -1 = left/top, 1 = right/bottom; the nearer edge of a tiny crop wins.
+  const int horizontal = std::min(to_left, to_right) > tolerance_x ? 0 : (to_left <= to_right ? -1 : 1);
+  const int vertical = std::min(to_top, to_bottom) > tolerance_y ? 0 : (to_top <= to_bottom ? -1 : 1);
+  if (horizontal != 0 && vertical != 0) {
+    return horizontal < 0 ? (vertical < 0 ? CropHandle::TopLeft : CropHandle::BottomLeft)
+                          : (vertical < 0 ? CropHandle::TopRight : CropHandle::BottomRight);
+  }
+  if (horizontal != 0) {
+    return horizontal < 0 ? CropHandle::Left : CropHandle::Right;
+  }
+  if (vertical != 0) {
+    return vertical < 0 ? CropHandle::Top : CropHandle::Bottom;
+  }
+  return CropHandle::Move;
+}
+
+pipeline::CropRect drag_crop(const pipeline::CropRect& start, CropHandle handle, double dx, double dy, double aspect,
+                             double image_aspect) noexcept {
+  const pipeline::CropRect c = ordered(start);
+  if (handle == CropHandle::None) {
+    return c;
+  }
+  if (aspect <= 0.0 || image_aspect <= 0.0 || handle == CropHandle::Move) {
+    return drag_free(c, handle, dx, dy);
+  }
+  return drag_ratio(c, handle, dx, dy, aspect / image_aspect);
+}
+
+pipeline::CropRect fit_crop_aspect(const pipeline::CropRect& crop, double aspect, double image_aspect) noexcept {
+  const pipeline::CropRect c = ordered(crop);
+  if (aspect <= 0.0 || image_aspect <= 0.0) {
+    return c;
+  }
+  const double ratio = aspect / image_aspect;
+  double w = c.right - c.left;
+  double h = c.bottom - c.top;
+  if (w / h > ratio) {
+    w = h * ratio;
+  } else {
+    h = w / ratio;
+  }
+  const double cx = (c.left + c.right) / 2.0;
+  const double cy = (c.top + c.bottom) / 2.0;
+  return {.left = cx - (w / 2.0), .top = cy - (h / 2.0), .right = cx + (w / 2.0), .bottom = cy + (h / 2.0)};
+}
+
+pipeline::CropRect turn_crop(const pipeline::CropRect& crop, int quarter_turns) noexcept {
+  pipeline::CropRect c = ordered(crop);
+  const int turns = ((quarter_turns % 4) + 4) % 4;
+  for (int i = 0; i < turns; ++i) {
+    // A clockwise turn moves the point (x, y) to (1 - y, x).
+    c = {.left = 1.0 - c.bottom, .top = c.left, .right = 1.0 - c.top, .bottom = c.right};
+  }
+  return c;
+}
+
 namespace {
 
 /// Box average of `factor` x `factor` blocks of every plane.
