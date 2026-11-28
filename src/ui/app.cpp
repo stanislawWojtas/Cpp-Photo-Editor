@@ -150,6 +150,13 @@ struct App {
   bool show_help = true;
 };
 
+/// UTF-8 text of a path. path::string() converts to the ANSI code page on
+/// Windows and throws for characters outside it (e.g. Polish letters).
+[[nodiscard]] std::string utf8(const std::filesystem::path& path) {
+  const std::u8string text = path.u8string();
+  return {text.begin(), text.end()};
+}
+
 void copy_to(std::array<char, 1024>& target, const std::string& text) {
   std::snprintf(target.data(), target.size(), "%s", text.c_str());
 }
@@ -169,7 +176,7 @@ void open_file(App& app) {
   app.raw = std::make_shared<const io::RawImage>(std::move(*loaded));
   auto output = path;
   output.replace_extension(".jpg");
-  copy_to(app.export_path, output.string());
+  copy_to(app.export_path, utf8(output));
   app.render_pending = true;
 }
 
@@ -222,7 +229,7 @@ void start_export(App& app) {
     } else if (const auto written = io::export_image(*image, output, {.format = format}); !written) {
       message = "Export failed: " + written.error().message;
     } else {
-      message = "Saved " + output.string();
+      message = "Saved " + utf8(output);
     }
     const std::scoped_lock lock{status->mutex};
     status->message = std::move(message);
