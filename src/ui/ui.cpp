@@ -356,6 +356,71 @@ pipeline::CropRect turn_crop(const pipeline::CropRect& crop, int quarter_turns) 
   return c;
 }
 
+// ---------------------------------------------------------------------------
+// Preview zoom and pan
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Screen pixels per image unit at zoom 1 (the image fits the area).
+[[nodiscard]] double fit_scale(const ViewArea& a) noexcept {
+  return std::min(a.area_width / a.image_width, a.area_height / a.image_height);
+}
+
+/// The centre along one axis: the half of the area the image covers on each
+/// side of it must stay inside the image.
+[[nodiscard]] double clamp_center(double center, double area, double shown) noexcept {
+  const double visible = area / shown;  // fraction of the image in the area
+  return visible >= 1.0 ? 0.5 : std::clamp(center, visible / 2.0, 1.0 - (visible / 2.0));
+}
+
+}  // namespace
+
+ScreenRect image_rect(const PreviewView& view, const ViewArea& area) noexcept {
+  const double scale = fit_scale(area) * view.zoom;
+  const double width = area.image_width * scale;
+  const double height = area.image_height * scale;
+  return {.x = (area.area_width / 2.0) - (view.center_x * width),
+          .y = (area.area_height / 2.0) - (view.center_y * height),
+          .width = width,
+          .height = height};
+}
+
+PreviewView clamp_view(PreviewView view, const ViewArea& area, double max_zoom) noexcept {
+  view.zoom = std::clamp(view.zoom, 1.0, std::max(max_zoom, 1.0));
+  const ScreenRect shown = image_rect(view, area);
+  view.center_x = clamp_center(view.center_x, area.area_width, shown.width);
+  view.center_y = clamp_center(view.center_y, area.area_height, shown.height);
+  return view;
+}
+
+PreviewView zoom_view(const PreviewView& view, const ViewArea& area, double factor, double anchor_x, double anchor_y,
+                      double max_zoom) noexcept {
+  const ScreenRect before = image_rect(view, area);
+  const double point_x = (anchor_x - before.x) / before.width;  // image point under the anchor
+  const double point_y = (anchor_y - before.y) / before.height;
+  PreviewView next = view;
+  next.zoom = std::clamp(view.zoom * factor, 1.0, std::max(max_zoom, 1.0));
+  const double applied = next.zoom / view.zoom;
+  // The point stays at the same distance from the area centre on screen.
+  next.center_x = point_x - ((point_x - view.center_x) / applied);
+  next.center_y = point_y - ((point_y - view.center_y) / applied);
+  return clamp_view(next, area, max_zoom);
+}
+
+PreviewView pan_view(const PreviewView& view, const ViewArea& area, double dx, double dy, double max_zoom) noexcept {
+  const ScreenRect shown = image_rect(view, area);
+  PreviewView next = view;
+  next.center_x -= dx / shown.width;
+  next.center_y -= dy / shown.height;
+  return clamp_view(next, area, max_zoom);
+}
+
+double actual_pixels_zoom(const ViewArea& area, double photo_width) noexcept {
+  const double shown_width_at_fit = area.image_width * fit_scale(area);
+  return std::max(1.0, photo_width / shown_width_at_fit);
+}
+
 namespace {
 
 /// Box average of `factor` x `factor` blocks of every plane.

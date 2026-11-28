@@ -190,6 +190,57 @@ inline constexpr double min_crop_side = 0.02;
 /// degrees clockwise (negative: anticlockwise).
 [[nodiscard]] pipeline::CropRect turn_crop(const pipeline::CropRect& crop, int quarter_turns) noexcept;
 
+// ---------------------------------------------------------------------------
+// Preview zoom and pan
+// ---------------------------------------------------------------------------
+
+/// How the preview shows the image: zoom 1 fits the whole image in the area;
+/// the centre is the point of the image (fractions) in the middle of the area.
+struct PreviewView {
+  double zoom = 1.0;
+  double center_x = 0.5;
+  double center_y = 0.5;
+  friend bool operator==(const PreviewView&, const PreviewView&) = default;
+};
+
+/// Size of the shown image (any unit, only its aspect matters) and of the
+/// screen area in pixels.
+struct ViewArea {
+  double image_width = 1.0;
+  double image_height = 1.0;
+  double area_width = 1.0;
+  double area_height = 1.0;
+};
+
+/// A rectangle in pixels, relative to the area's top-left corner.
+struct ScreenRect {
+  double x = 0.0;
+  double y = 0.0;
+  double width = 0.0;
+  double height = 0.0;
+};
+
+/// Where the image is drawn for this view.
+[[nodiscard]] ScreenRect image_rect(const PreviewView& view, const ViewArea& area) noexcept;
+
+/// Zoom kept in [1, max_zoom]; the centre kept so the image covers the area
+/// along every side where it is larger than the area (no empty margin
+/// opens while zoomed), and centred along the others.
+[[nodiscard]] PreviewView clamp_view(PreviewView view, const ViewArea& area, double max_zoom) noexcept;
+
+/// Zooms by `factor` keeping the image point under (anchor_x, anchor_y)
+/// (area pixels, e.g. the mouse) where it is.
+[[nodiscard]] PreviewView zoom_view(const PreviewView& view, const ViewArea& area, double factor, double anchor_x,
+                                    double anchor_y, double max_zoom) noexcept;
+
+/// Moves the image by (dx, dy) screen pixels, as when it is dragged.
+[[nodiscard]] PreviewView pan_view(const PreviewView& view, const ViewArea& area, double dx, double dy,
+                                   double max_zoom) noexcept;
+
+/// The zoom at which one pixel of the full photo (photo_width pixels wide,
+/// same aspect as the image) takes one screen pixel: "100 %". At least 1.
+[[nodiscard]] double actual_pixels_zoom(const ViewArea& area, double photo_width) noexcept;
+
 /// Small image for the live preview: the Bayer mosaic is binned 2x2 into
 /// one RGB pixel per CFA tile (no demosaicing needed), then box-averaged
 /// until the longer side is at most max_side. Linear RGB data (ProRAW) is

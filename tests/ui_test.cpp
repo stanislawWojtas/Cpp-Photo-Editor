@@ -233,3 +233,53 @@ TEST(CropTool, TurningThePhotoTurnsTheCrop) {
 }
 
 }  // namespace
+
+namespace {
+
+using rawdev::ui::PreviewView;
+using rawdev::ui::ViewArea;
+
+// A 3:2 preview (1500 x 1000) in an 800 x 600 area: it fits at 800 x 533.
+constexpr ViewArea area{.image_width = 1500, .image_height = 1000, .area_width = 800, .area_height = 600};
+constexpr double max_zoom = 16.0;
+
+TEST(PreviewZoom, FitsAndCentresTheImageAtZoomOne) {
+  const auto r = rawdev::ui::image_rect({}, area);
+  EXPECT_NEAR(r.width, 800.0, 1e-9);
+  EXPECT_NEAR(r.height, 800.0 / 1.5, 1e-9);
+  EXPECT_NEAR(r.x, 0.0, 1e-9);
+  EXPECT_NEAR(r.y, (600.0 - (800.0 / 1.5)) / 2.0, 1e-9);
+}
+
+TEST(PreviewZoom, KeepsThePointUnderTheMouse) {
+  // Zoom in 4x at (200, 150): the image point there stays at (200, 150).
+  const PreviewView start{};
+  const auto before = rawdev::ui::image_rect(start, area);
+  const double px = (200.0 - before.x) / before.width;
+  const double py = (150.0 - before.y) / before.height;
+  const PreviewView zoomed = rawdev::ui::zoom_view(start, area, 4.0, 200.0, 150.0, max_zoom);
+  EXPECT_DOUBLE_EQ(zoomed.zoom, 4.0);
+  const auto after = rawdev::ui::image_rect(zoomed, area);
+  EXPECT_NEAR(after.x + (px * after.width), 200.0, 1e-6);
+  EXPECT_NEAR(after.y + (py * after.height), 150.0, 1e-6);
+}
+
+TEST(PreviewZoom, NeverShowsAnEmptyMarginWhenZoomedIn) {
+  // Dragging far right at 2x stops with the left edge of the image at the
+  // left of the area.
+  const PreviewView zoomed = rawdev::ui::zoom_view({}, area, 2.0, 400.0, 300.0, max_zoom);
+  const PreviewView panned = rawdev::ui::pan_view(zoomed, area, 5000.0, 0.0, max_zoom);
+  EXPECT_NEAR(rawdev::ui::image_rect(panned, area).x, 0.0, 1e-6);
+  // Zoom stays between "fit" and the maximum.
+  EXPECT_DOUBLE_EQ(rawdev::ui::zoom_view({}, area, 0.1, 0.0, 0.0, max_zoom).zoom, 1.0);
+  EXPECT_DOUBLE_EQ(rawdev::ui::zoom_view({}, area, 100.0, 0.0, 0.0, max_zoom).zoom, max_zoom);
+}
+
+TEST(PreviewZoom, HundredPercentIsOnePhotoPixelPerScreenPixel) {
+  // A 6000-pixel-wide photo shown 800 pixels wide at fit: 100 % = 7.5x.
+  EXPECT_NEAR(rawdev::ui::actual_pixels_zoom(area, 6000.0), 7.5, 1e-9);
+  // A photo smaller than the area is never shown below "fit".
+  EXPECT_DOUBLE_EQ(rawdev::ui::actual_pixels_zoom(area, 400.0), 1.0);
+}
+
+}  // namespace
