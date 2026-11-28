@@ -22,7 +22,7 @@ wypisuje metadane: aparat, wymiary, wzór CFA, poziomy czerni i bieli, balans bi
 | System | Kompilator | Narzędzia |
 |---|---|---|
 | Windows 10/11 | MSVC z Build Tools for Visual Studio 2022 (17.10 lub nowszy) | CMake ≥ 3.28, Ninja, vcpkg |
-| Linux | GCC 14 lub Clang 18 (z `clang-scan-deps-18`) | CMake ≥ 3.28, Ninja ≥ 1.11, vcpkg |
+| Linux | GCC 14 lub Clang 19 (z `clang-scan-deps-19`) | CMake ≥ 3.28, Ninja ≥ 1.11, vcpkg |
 | macOS | LLVM z Homebrew (nie Apple Clang) | CMake ≥ 3.28, Ninja, vcpkg |
 
 Zależności (LibRaw, GoogleTest i kokkos/mdspan) instaluje automatycznie vcpkg w trybie manifestu (`vcpkg.json`, wersje
@@ -53,10 +53,10 @@ cmake --workflow --preset windows-msvc-debug
 
 Program: `build\windows-msvc-debug\src\rawdev.exe`. Wersja zoptymalizowana: preset `windows-msvc-release`.
 
-### Linux (GCC 14 lub Clang 18)
+### Linux (GCC 14 lub Clang 19)
 
 ```bash
-sudo apt install g++-14 clang-18 clang-tools-18 ninja-build
+sudo apt install g++-14 clang-19 clang-tools-19 ninja-build
 cmake --workflow --preset linux-gcc-debug     # albo linux-clang-debug
 ```
 
@@ -137,8 +137,15 @@ docs/        dokumentacja, w tym OGRANICZENIA.md
 | Moduły C++20 | [src/core/core.cppm](src/core/core.cppm), import w [src/main.cpp](src/main.cpp) i testach |
 | `std::mdspan` (z planem B: kokkos/mdspan) | [src/core/include/rawdev/core/mdspan.hpp](src/core/include/rawdev/core/mdspan.hpp), [cmake/MdspanBackend.cmake](cmake/MdspanBackend.cmake) |
 | `std::jthread` + `std::stop_token` | [src/engine/cancellable_task.cpp](src/engine/cancellable_task.cpp) |
+| Szablon klasy + koncept typu piksela: `Image<T, Channels>`, `PixelComponent` | [src/core/image.cppm:30](src/core/image.cppm#L30), [src/core/image.cppm:69](src/core/image.cppm#L69) |
+| Partycje modułów (`rawdev.core:image`, `rawdev.core:matrix`) | [src/core/core.cppm](src/core/core.cppm) |
+| Widoki `mdspan` na płaszczyznach obrazu bez kopiowania | [src/core/image.cppm:114](src/core/image.cppm#L114) |
+| `std::expected`: rozmiar obrazu bez przepełnienia, błędy wczytywania RAW | [src/core/image.cppm:88](src/core/image.cppm#L88), [src/io/io.cppm:224](src/io/io.cppm#L224) |
+| `std::variant`: Bayer albo liniowe RGB (ProRAW) | [src/io/io.cppm:208](src/io/io.cppm#L208), użycie w [src/main.cpp:51](src/main.cpp#L51) |
+| `constexpr`: macierze 3×3 i ich odwracanie (sprawdzane `static_assert`) | [src/core/matrix.cppm:47](src/core/matrix.cppm#L47), [tests/matrix_test.cpp](tests/matrix_test.cpp) |
+| `std::ranges` (algorytmy) | [src/io/raw_loader.cpp:99](src/io/raw_loader.cpp#L99), [src/io/tiff_scan.cpp:89](src/io/tiff_scan.cpp#L89) |
 
-Lista będzie uzupełniana wraz z kolejnymi etapami (koncepty, `std::expected`, `std::variant`, `std::ranges`).
+Lista będzie uzupełniana wraz z kolejnymi etapami.
 
 ## Znane ograniczenia
 

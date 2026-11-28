@@ -43,10 +43,10 @@ jobs:
           - name: Linux GCC 14 (Debug)
             os: ubuntu-24.04
             preset: linux-gcc-debug
-          - name: Linux Clang 18 (Debug)
+          - name: Linux Clang 19 (Debug)
             os: ubuntu-24.04
             preset: linux-clang-debug
-          - name: Linux Clang 18 ASan + UBSan
+          - name: Linux Clang 19 ASan + UBSan
             os: ubuntu-24.04
             preset: linux-clang-asan
           - name: macOS Homebrew LLVM (Debug)
@@ -70,11 +70,11 @@ jobs:
         with:
           arch: x64
 
-      - name: Install GCC 14 and Clang 18
+      - name: Install GCC 14 and Clang 19
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-14 clang-18 clang-tools-18
+          sudo apt-get install -y g++-14 clang-19 clang-tools-19
 
       - name: Install LLVM from Homebrew
         if: runner.os == 'macOS'

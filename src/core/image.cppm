@@ -51,11 +51,11 @@ enum class ImageError : std::uint8_t {
                                                                                      std::size_t channels) noexcept {
   constexpr std::size_t max = std::numeric_limits<std::size_t>::max();
   if (width != 0 && height > max / width) {
-    return std::unexpected(ImageError::SizeOverflow);
+    return std::unexpected<ImageError>(ImageError::SizeOverflow);
   }
   const std::size_t plane = width * height;
   if (channels != 0 && plane > max / channels) {
-    return std::unexpected(ImageError::SizeOverflow);
+    return std::unexpected<ImageError>(ImageError::SizeOverflow);
   }
   // in_place: MSVC 14.44 fails on the converting constructor of std::expected
   // when the specialisation is used from another module (see OGRANICZENIA.md).
@@ -88,7 +88,9 @@ class Image {
   [[nodiscard]] static std::expected<Image, ImageError> create(std::size_t width, std::size_t height, T fill = T{}) {
     const auto count = checked_element_count(width, height, Channels);
     if (!count || *count > max_elements()) {
-      return std::unexpected(ImageError::SizeOverflow);
+      // Explicit <ImageError>: GCC 14 fails CTAD of std::unexpected when this
+      // template is instantiated in a TU that imports the module.
+      return std::unexpected<ImageError>(ImageError::SizeOverflow);
     }
     return std::expected<Image, ImageError>{std::in_place, width, height, fill};
   }
