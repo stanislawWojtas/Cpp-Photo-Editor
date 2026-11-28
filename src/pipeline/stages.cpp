@@ -359,6 +359,11 @@ void FusedPointStage::process_region(const Input& in, Output& out, const Params&
   constexpr float grey = 0.18F;
   // Power curve pivoting on 18 % grey; negative values (out of gamut) stay linear.
   const auto curve = [contrast](float x) { return x > 0.0F ? grey * std::pow(x / grey, contrast) : x; };
+  const bool recovery = params.highlight_recovery;
+  constexpr float sensor_clip = 0.999F;  // normalised value of a saturated photosite
+  const float saturation = params.saturation;
+  const bool apply_saturation = saturation != 1.0F;
+  const bool apply_tone_curve = !params.curve.is_identity();
 
   for (std::size_t y = region.y; y < region.bottom(); ++y) {
     // Contiguous row segments of the three input and output planes.
@@ -371,10 +376,23 @@ void FusedPointStage::process_region(const Input& in, Output& out, const Params&
     const auto b_out = out.plane_data(2).subspan(offset, region.width);
 
     for (std::size_t i = 0; i < region.width; ++i) {
-      // White balance, clipped like the sensor, then exposure.
-      const float r = std::min(r_in[i] * wb[0], 1.0F) * gain;
-      const float g = std::min(g_in[i] * wb[1], 1.0F) * gain;
-      const float b = std::min(b_in[i] * wb[2], 1.0F) * gain;
+      float r = 0.0F;
+      float g = 0.0F;
+      float b = 0.0F;
+      if (recovery) {
+        // Keep values above 1, rebuild clipped channels from unclipped ones.
+        const auto rebuilt =
+            recover_highlight({r_in[i] * wb[0], g_in[i] * wb[1], b_in[i] * wb[2]},
+                              {r_in[i] >= sensor_clip, g_in[i] >= sensor_clip, b_in[i] >= sensor_clip});
+        r = rebuilt[0] * gain;
+        g = rebuilt[1] * gain;
+        b = rebuilt[2] * gain;
+      } else {
+        // White balance, clipped like the sensor, then exposure.
+        r = std::min(r_in[i] * wb[0], 1.0F) * gain;
+        g = std::min(g_in[i] * wb[1], 1.0F) * gain;
+        b = std::min(b_in[i] * wb[2], 1.0F) * gain;
+      }
       // Camera -> Rec.2020 (working space).
       float wr = (m[0][0] * r) + (m[0][1] * g) + (m[0][2] * b);
       float wg = (m[1][0] * r) + (m[1][1] * g) + (m[1][2] * b);
@@ -384,10 +402,31 @@ void FusedPointStage::process_region(const Input& in, Output& out, const Params&
         wg = curve(wg);
         wbl = curve(wbl);
       }
-      // Rec.2020 -> sRGB, clip and encode.
-      r_out[i] = srgb_encode((o[0][0] * wr) + (o[0][1] * wg) + (o[0][2] * wbl));
-      g_out[i] = srgb_encode((o[1][0] * wr) + (o[1][1] * wg) + (o[1][2] * wbl));
-      b_out[i] = srgb_encode((o[2][0] * wr) + (o[2][1] * wg) + (o[2][2] * wbl));
+      if (apply_saturation) {
+        const auto s = saturate({wr, wg, wbl}, saturation);
+        wr = s[0];
+        wg = s[1];
+        wbl = s[2];
+      }
+      // Rec.2020 -> sRGB.
+      float sr = (o[0][0] * wr) + (o[0][1] * wg) + (o[0][2] * wbl);
+      float sg = (o[1][0] * wr) + (o[1][1] * wg) + (o[1][2] * wbl);
+      float sb = (o[2][0] * wr) + (o[2][1] * wg) + (o[2][2] * wbl);
+      if (recovery) {
+        // Roll highlights off instead of clipping them.
+        sr = highlight_shoulder(sr);
+        sg = highlight_shoulder(sg);
+        sb = highlight_shoulder(sb);
+      }
+      // Clip, encode, tone curve.
+      r_out[i] = srgb_encode(sr);
+      g_out[i] = srgb_encode(sg);
+      b_out[i] = srgb_encode(sb);
+      if (apply_tone_curve) {
+        r_out[i] = params.curve(r_out[i]);
+        g_out[i] = params.curve(g_out[i]);
+        b_out[i] = params.curve(b_out[i]);
+      }
     }
   }
 }

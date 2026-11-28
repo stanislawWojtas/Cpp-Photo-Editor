@@ -28,6 +28,18 @@ struct SliderState {
   float tint = 0.0F;
   /// -100 (flat) .. +100 (punchy).
   float contrast = 0.0F;
+  /// Rebuild clipped highlights and roll them off (stage 6).
+  bool highlight_recovery = true;
+  /// Tone curve: -100 (darker) .. +100 (brighter) for shadows and highlights.
+  float shadows = 0.0F;
+  float highlights = 0.0F;
+  /// -100 (grey) .. +100 (double saturation).
+  float saturation = 0.0F;
+  /// Noise reduction 0 .. 100.
+  float denoise = 0.0F;
+  /// Sharpening amount 0 .. 100 and radius in pixels.
+  float sharpen = 0.0F;
+  float sharpen_radius = 1.0F;
 
   friend bool operator==(const SliderState&, const SliderState&) = default;
 };
@@ -39,9 +51,14 @@ inline constexpr float temperature_min = 2000.0F;
 inline constexpr float temperature_max = 12000.0F;
 inline constexpr float tint_limit = 100.0F;
 inline constexpr float contrast_limit = 100.0F;
+inline constexpr float tone_limit = 100.0F;
+inline constexpr float sharpen_radius_min = 0.5F;
+inline constexpr float sharpen_radius_max = 3.0F;
 
 /// Slider values -> pipeline settings. Out-of-range values are clamped.
 /// Contrast maps to the exponent 2^(contrast / 100): -100 -> 0.5, 0 -> 1, +100 -> 2.
+/// Shadows/highlights /100 -> -1 .. 1, saturation -> 1 + s/100 (0 .. 2),
+/// denoise /100 -> 0 .. 1, sharpen /50 -> amount 0 .. 2.
 [[nodiscard]] pipeline::DevelopSettings to_settings(const SliderState& sliders);
 
 /// Small image for the live preview: the Bayer mosaic is binned 2x2 into

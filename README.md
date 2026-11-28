@@ -14,8 +14,9 @@ samodzielnie i przyspieszamy wielowątkowo. Interfejs powstanie w Dear ImGui, a 
 | 2 | `Image<T, N>`, wczytywanie RAW przez LibRaw z błędami w `std::expected`, metadane, Bayer vs ProRAW | gotowe |
 | 3 | Potok bazowy: czerń, balans bieli, demozaikowanie bilinearne, macierz koloru do Rec.2020, gamma sRGB, orientacja, eksport JPEG/PNG16/TIFF16, proste CLI | gotowe |
 | 4 | Silnik: kafelki liczone równolegle przez pulę wątków, anulowanie renderu, cache etapów (Boost.Signals2), profiler, benchmark wątków | gotowe |
-| 5 | Okno (GLFW + OpenGL 3.3 + Dear ImGui): podgląd na żywo, suwaki, histogram, eksport, pomoc | w review |
-| 6+ | krzywe, filtry, AHD, pełne CLI | zaplanowane |
+| 5 | Okno (GLFW + OpenGL 3.3 + Dear ImGui): podgląd na żywo, suwaki, histogram, eksport, pomoc | gotowe |
+| 6 | Odzyskiwanie świateł, krzywa tonalna, nasycenie, auto-ekspozycja, odszumianie, wyostrzanie, gorące piksele | w review |
+| 7+ | AHD, pełne CLI | zaplanowane |
 
 ## Użycie
 
@@ -51,6 +52,25 @@ kompresja deflate). Każdy plik ma osadzony profil ICC sRGB. Balans bieli (`--wb
 
 Na Linuksie GLFW wymaga nagłówków X11/OpenGL: `sudo apt install libxinerama-dev libxcursor-dev xorg-dev
 libglu1-mesa-dev pkg-config`.
+
+## Ton i filtry (etap 6)
+
+Wszystko napisane ręcznie, na kafelkach z marginesem równym promieniowi filtra (wynik bez szwów, test
+`TiledRender.FiltersHaveNoSeamsBetweenTiles`):
+
+* **Gorące piksele**: na mozaice przed demozaikowaniem; piksel ponad 2× jaśniejszy od wszystkich 8 sąsiadów tego samego
+  koloru zastępuje mediana sąsiadów.
+* **Odzyskiwanie świateł**: balans bieli bez obcinania; kanał przepalony na matrycy jest odtwarzany z najjaśniejszego
+  nieprzepalonego (więc przepalone niebo nie robi się różowe), a światła powyżej 0,8 są łagodnie „zawijane” zamiast
+  obcięte. Na próbce iPhone XS przepalony obszar spada z 0,13% do 0,016% pikseli.
+* **Krzywa tonalna**: monotoniczny spline kubiczny (Fritsch–Carlson) przez cztery punkty sterowane suwakami *Shadows*
+  i *Highlights*; spline monotoniczny nie odwraca tonów.
+* **Nasycenie**: w liniowej Rec.2020 względem luminancji piksela (luminancja się nie zmienia).
+* **Auto-ekspozycja** (przycisk *Auto*): mediana luminancji z histogramu podglądu sprowadzana do szarości 18%.
+* **Odszumianie**: filtr bilateralny (waga odległości × waga różnicy luminancji, krawędzie zostają).
+* **Wyostrzanie**: unsharp mask na separowalnym rozmyciu Gaussa (siła, promień).
+
+Na podglądzie promienie filtrów są zmniejszone proporcjonalnie do skali podglądu (przybliżenie), eksport używa pełnych.
 
 ## Potok przetwarzania (etap 3)
 

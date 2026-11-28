@@ -30,6 +30,13 @@ pipeline::DevelopSettings to_settings(const SliderState& sliders) {
   }
   const float contrast = std::clamp(sliders.contrast, -contrast_limit, contrast_limit);
   settings.contrast = std::exp2(static_cast<double>(contrast) / 100.0);
+  settings.highlight_recovery = sliders.highlight_recovery;
+  settings.shadows = std::clamp(sliders.shadows, -tone_limit, tone_limit) / 100.0;
+  settings.highlights = std::clamp(sliders.highlights, -tone_limit, tone_limit) / 100.0;
+  settings.saturation = 1.0 + (std::clamp(sliders.saturation, -tone_limit, tone_limit) / 100.0);
+  settings.denoise = std::clamp(sliders.denoise, 0.0F, 100.0F) / 100.0;
+  settings.sharpen_amount = std::clamp(sliders.sharpen, 0.0F, 100.0F) / 50.0;
+  settings.sharpen_radius = std::clamp(sliders.sharpen_radius, sharpen_radius_min, sharpen_radius_max);
   return settings;
 }
 

@@ -52,6 +52,27 @@ bool run_tiled(const Stage& stage, const typename Stage::Input& in, typename Sta
       std::move(stop));
 }
 
+/// Runs the optional denoise and sharpen stages of `plan` on `image`.
+bool run_filters(const pipeline::FilterPlan& plan, pipeline::RgbImage& image, ThreadPool& pool, std::size_t tile_size,
+                 const std::stop_token& stop) {
+  std::size_t tiles = 0;
+  if (plan.denoise) {
+    pipeline::RgbImage out;
+    if (!run_tiled(pipeline::BilateralStage{}, image, out, *plan.denoise, pool, tile_size, stop, tiles)) {
+      return false;
+    }
+    image = std::move(out);
+  }
+  if (plan.sharpen) {
+    pipeline::RgbImage out;
+    if (!run_tiled(pipeline::UnsharpMaskStage{}, image, out, *plan.sharpen, pool, tile_size, stop, tiles)) {
+      return false;
+    }
+    image = std::move(out);
+  }
+  return true;
+}
+
 }  // namespace detail
 
 std::expected<pipeline::RgbImage, RenderError> develop_tiled(const io::RawImage& raw,
@@ -82,12 +103,22 @@ std::expected<pipeline::RgbImage, RenderError> develop_tiled(const io::RawImage&
                            tiles)) {
       return cancelled();
     }
+    if (settings.remove_hot_pixels) {
+      pipeline::SensorFrame cleaned;
+      if (!detail::run_tiled(pipeline::HotPixelStage{}, frame, cleaned, {}, pool, options.tile_size, stop, tiles)) {
+        return cancelled();
+      }
+      frame = std::move(cleaned);
+    }
     pipeline::RgbImage rgb;
     if (!detail::run_tiled(pipeline::BilinearDemosaicStage{}, frame, rgb, {}, pool, options.tile_size, stop, tiles)) {
       return cancelled();
     }
     frame = pipeline::SensorFrame{};
     if (!detail::run_tiled(pipeline::FusedPointStage{}, rgb, rgb, *points, pool, options.tile_size, stop, tiles)) {
+      return cancelled();
+    }
+    if (!detail::run_filters(pipeline::filter_plan(settings), rgb, pool, options.tile_size, stop)) {
       return cancelled();
     }
     if (raw.metadata.orientation == io::Orientation::Normal) {
@@ -166,6 +197,13 @@ void DevelopSession::set_exposure(double ev) {
   impl_->parameter_changed.emit(static_cast<int>(StageId::PointOps));
 }
 
+void DevelopSession::set_settings(const pipeline::DevelopSettings& settings) {
+  // Hot-pixel removal runs before demosaicing; every other setting after it.
+  const bool mosaic_changed = settings.remove_hot_pixels != impl_->settings.remove_hot_pixels;
+  impl_->settings = settings;
+  impl_->parameter_changed.emit(static_cast<int>(mosaic_changed ? StageId::BlackLevel : StageId::PointOps));
+}
+
 void DevelopSession::set_contrast(double contrast) {
   impl_->settings.contrast = contrast;
   impl_->parameter_changed.emit(static_cast<int>(StageId::PointOps));
@@ -221,6 +259,13 @@ std::expected<std::shared_ptr<const pipeline::RgbImage>, RenderError> DevelopSes
                              tiles)) {
         return cancelled();
       }
+      if (s.settings.remove_hot_pixels) {
+        auto cleaned = std::make_unique<pipeline::SensorFrame>();
+        if (!detail::run_tiled(pipeline::HotPixelStage{}, *frame, *cleaned, {}, s.pool, s.tile_size, stop, tiles)) {
+          return cancelled();
+        }
+        frame = std::move(cleaned);
+      }
       timer.stop(tiles);
       s.normalised = std::move(frame);
       ++s.statistics.black_level_runs;
@@ -255,6 +300,10 @@ std::expected<std::shared_ptr<const pipeline::RgbImage>, RenderError> DevelopSes
       std::size_t tiles = 0;
       if (!detail::run_tiled(pipeline::FusedPointStage{}, *s.demosaiced, *rgb, *points, s.pool, s.tile_size, stop,
                              tiles)) {
+        return cancelled();
+      }
+      // Denoise and sharpen run on the point-stage result and are cached with it.
+      if (!detail::run_filters(pipeline::filter_plan(s.settings), *rgb, s.pool, s.tile_size, stop)) {
         return cancelled();
       }
       timer.stop(tiles);

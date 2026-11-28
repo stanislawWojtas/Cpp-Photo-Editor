@@ -26,9 +26,12 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 export module rawdev.pipeline;
 
@@ -74,12 +77,13 @@ concept PipelineStage =
 /// A stage that can process an image tile by tile: prepare() sizes the
 /// output once, process_region() fills one region of it and may be called
 /// for disjoint regions from several threads at once. `radius` is how far
-/// outside its region a stage reads its input (the tile margin).
+/// outside its region a stage reads its input (the tile margin) for the given
+/// parameters.
 template <typename Stage>
 concept TileableStage =
     PipelineStage<Stage> && requires(const Stage& stage, const typename Stage::Input& in, typename Stage::Output& out,
                                      const typename Stage::Params& params, const core::Region& region) {
-      { Stage::radius } -> std::convertible_to<std::size_t>;
+      { stage.radius(params) } -> std::convertible_to<std::size_t>;
       { stage.prepare(in, out, params) } -> std::same_as<void>;
       { stage.output_region(in, params) } -> std::same_as<core::Region>;
       { stage.process_region(in, out, params, region) } -> std::same_as<void>;
@@ -107,6 +111,54 @@ struct PipelineError {
 };
 
 // ---------------------------------------------------------------------------
+// Tone (stage 6)
+// ---------------------------------------------------------------------------
+
+/// Monotone cubic spline (Fritsch-Carlson) through control points in
+/// [0, 1] x [0, 1], evaluated through a 1025-entry table. A monotone spline
+/// never overshoots, so the curve cannot invert tones.
+class ToneCurve {
+ public:
+  /// The identity curve.
+  ToneCurve() = default;
+
+  /// Points must have strictly increasing x; (0, 0) and (1, 1) are not
+  /// added automatically.
+  [[nodiscard]] static ToneCurve from_points(std::span<const std::array<float, 2>> points);
+
+  /// Curve through (0,0), (0.25, 0.25 + 0.12 * shadows), (0.75, 0.75 + 0.12 *
+  /// highlights), (1,1); shadows and highlights in -1 .. 1.
+  [[nodiscard]] static ToneCurve shadows_highlights(float shadows, float highlights);
+
+  /// Input clamped to [0, 1].
+  [[nodiscard]] float operator()(float x) const noexcept;
+  [[nodiscard]] bool is_identity() const noexcept { return lut_.empty(); }
+
+ private:
+  std::vector<float> lut_;  // empty = identity
+};
+
+/// Highlight reconstruction for one white-balanced camera pixel. A channel
+/// whose sensor value was clipped only tells that the true value is at least
+/// what was recorded; it is raised to the largest unclipped channel, so a
+/// clipped green no longer leaves red and blue on top (pink sky) and the
+/// pixel moves towards neutral.
+[[nodiscard]] std::array<float, 3> recover_highlight(std::array<float, 3> rgb, std::array<bool, 3> clipped) noexcept;
+
+/// Soft roll-off of linear values above 0.8 so values above 1 (recovered
+/// highlights) still show detail instead of being clipped. Monotone, maps
+/// [0.8, inf) onto [0.8, 1).
+[[nodiscard]] float highlight_shoulder(float x) noexcept;
+
+/// Moves a linear Rec.2020 colour towards (s < 1) or away from (s > 1) its
+/// luminance; the luminance is unchanged.
+[[nodiscard]] std::array<float, 3> saturate(std::array<float, 3> rgb, float s) noexcept;
+
+/// Exposure change (EV) that brings the median luminance of a gamma-encoded
+/// image to 18 % grey, from a 256-bin histogram; clamped to -5 .. +5.
+[[nodiscard]] double auto_exposure_delta(const RgbImage& encoded);
+
+// ---------------------------------------------------------------------------
 // Stages
 // ---------------------------------------------------------------------------
 
@@ -121,7 +173,7 @@ struct BlackLevelStage {
   using Input = io::SensorData;
   using Output = SensorFrame;
   using Params = BlackLevelParams;
-  static constexpr std::size_t radius = 0;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 0; }
   void process(const Input& in, Output& out, const Params& params) const;
   void prepare(const Input& in, Output& out, const Params& params) const;
   [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
@@ -151,7 +203,7 @@ struct BilinearDemosaicStage {
   using Input = SensorFrame;
   using Output = RgbImage;
   using Params = BilinearDemosaicParams;
-  static constexpr std::size_t radius = 1;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 1; }
   void process(const Input& in, Output& out, const Params& params) const;
   void prepare(const Input& in, Output& out, const Params& params) const;
   [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
@@ -191,6 +243,13 @@ struct FusedPointParams {
   /// Contrast exponent around 18 % grey in the working space:
   /// x -> 0.18 * (x / 0.18)^contrast. 1 leaves the image unchanged.
   float contrast = 1.0F;
+  /// Rebuild clipped channels from the unclipped ones and roll highlights off
+  /// smoothly instead of clipping (see recover_highlight, highlight_shoulder).
+  bool highlight_recovery = false;
+  /// Saturation around the pixel's luminance (1 = unchanged, 0 = grey).
+  float saturation = 1.0F;
+  /// Tone curve applied to the gamma-encoded value (identity by default).
+  ToneCurve curve;
 };
 
 /// Every per-pixel operation after demosaicing in a single pass: white
@@ -201,7 +260,7 @@ struct FusedPointStage {
   using Input = RgbImage;
   using Output = RgbImage;
   using Params = FusedPointParams;
-  static constexpr std::size_t radius = 0;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 0; }
   void process(const Input& in, Output& out, const Params& params) const;
   void prepare(const Input& in, Output& out, const Params& params) const;
   [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
@@ -218,7 +277,7 @@ struct OrientationStage {
   using Input = RgbImage;
   using Output = RgbImage;
   using Params = OrientationParams;
-  static constexpr std::size_t radius = 0;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 0; }
   void process(const Input& in, Output& out, const Params& params) const;
   void prepare(const Input& in, Output& out, const Params& params) const;
   /// Regions of this stage are regions of the (possibly rotated) output.
@@ -237,6 +296,90 @@ static_assert(TileableStage<BlackLevelStage>);
 static_assert(TileableStage<BilinearDemosaicStage>);
 static_assert(TileableStage<FusedPointStage>);
 static_assert(TileableStage<OrientationStage>);
+
+// ---------------------------------------------------------------------------
+// Filters (stage 6), on the gamma-encoded output
+// ---------------------------------------------------------------------------
+
+struct GaussianBlurParams {
+  float sigma = 1.0F;
+};
+
+/// Separable Gaussian blur (radius 3 sigma), borders clamped.
+struct GaussianBlurStage {
+  using Input = RgbImage;
+  using Output = RgbImage;
+  using Params = GaussianBlurParams;
+  [[nodiscard]] static std::size_t radius(const Params& params) noexcept;
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
+struct UnsharpMaskParams {
+  /// Strength: out = in + amount * (in - blurred).
+  float amount = 0.0F;
+  float sigma = 1.0F;
+};
+
+/// Sharpening: adds back the difference between the image and its Gaussian blur.
+struct UnsharpMaskStage {
+  using Input = RgbImage;
+  using Output = RgbImage;
+  using Params = UnsharpMaskParams;
+  [[nodiscard]] static std::size_t radius(const Params& params) noexcept;
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
+struct BilateralParams {
+  /// Spatial Gaussian sigma in pixels; the window radius is 2 sigma.
+  float sigma_spatial = 1.5F;
+  /// Range sigma on luminance differences (encoded values).
+  float sigma_range = 0.05F;
+};
+
+/// Edge-preserving noise reduction: neighbours are weighted by distance and
+/// by how close their luminance is, so edges (large differences) are kept.
+struct BilateralStage {
+  using Input = RgbImage;
+  using Output = RgbImage;
+  using Params = BilateralParams;
+  [[nodiscard]] static std::size_t radius(const Params& params) noexcept;
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
+struct HotPixelParams {
+  /// A photosite is hot when it is more than twice as bright as the
+  /// brightest same-colour neighbour and exceeds it by this much
+  /// (normalised units).
+  float threshold = 0.1F;
+};
+
+/// Removes hot pixels from the normalised mosaic: a photosite far brighter
+/// than all 8 same-colour neighbours (2 pixels away) becomes their median.
+/// Linear RGB input is passed through.
+struct HotPixelStage {
+  using Input = SensorFrame;
+  using Output = SensorFrame;
+  using Params = HotPixelParams;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 2; }
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
+static_assert(TileableStage<GaussianBlurStage>);
+static_assert(TileableStage<UnsharpMaskStage>);
+static_assert(TileableStage<BilateralStage>);
+static_assert(TileableStage<HotPixelStage>);
 
 // ---------------------------------------------------------------------------
 // Parameters resolved from metadata
@@ -285,7 +428,31 @@ struct DevelopSettings {
   double exposure_ev = 0.0;
   /// Contrast exponent (0.25 .. 4, 1 = unchanged), see FusedPointParams.
   double contrast = 1.0;
+  /// Highlight recovery (off by default so the result matches dcraw).
+  bool highlight_recovery = false;
+  /// Tone curve sliders, -1 .. 1.
+  double shadows = 0.0;
+  double highlights = 0.0;
+  /// Saturation 0 .. 2 (1 = unchanged).
+  double saturation = 1.0;
+  /// Noise reduction strength 0 .. 1 (0 = off), bilateral filter.
+  double denoise = 0.0;
+  /// Sharpening amount 0 .. 2 (0 = off) and radius (Gaussian sigma, pixels).
+  double sharpen_amount = 0.0;
+  double sharpen_radius = 1.0;
+  /// Scale of the image relative to full resolution (preview < 1): filter
+  /// radii shrink with it so the preview approximates the export.
+  double filter_scale = 1.0;
+  /// Replace hot pixels in the mosaic before demosaicing.
+  bool remove_hot_pixels = true;
 };
+
+/// Filters to run after the point stage; empty optional = off.
+struct FilterPlan {
+  std::optional<BilateralParams> denoise;
+  std::optional<UnsharpMaskParams> sharpen;
+};
+[[nodiscard]] FilterPlan filter_plan(const DevelopSettings& settings) noexcept;
 
 /// Parameters of the fused point stage for a file and its settings.
 [[nodiscard]] std::expected<FusedPointParams, PipelineError> point_params(const io::RawMetadata& metadata,

@@ -109,6 +109,26 @@ INSTANTIATE_TEST_SUITE_P(Tiles, TiledRenderTest,
                                   std::to_string(static_cast<int>(test.param.orientation));
                          });
 
+TEST(TiledRender, FiltersHaveNoSeamsBetweenTiles) {
+  // Every stage 6 setting on: hot pixels, recovery, curve, saturation,
+  // bilateral and unsharp mask all read across tile borders.
+  const auto raw = synthetic_raw(211, 97, rawdev::io::Orientation::Normal);
+  const pl::DevelopSettings settings{.contrast = 1.3,
+                                     .highlight_recovery = true,
+                                     .shadows = 0.5,
+                                     .highlights = -0.5,
+                                     .saturation = 1.4,
+                                     .denoise = 0.6,
+                                     .sharpen_amount = 1.0,
+                                     .sharpen_radius = 1.5};
+  const auto untiled = pl::develop(raw, settings);
+  ASSERT_TRUE(untiled.has_value()) << untiled.error().message;
+  en::ThreadPool pool{4};
+  const auto tiled = en::develop_tiled(raw, settings, pool, {.tile_size = 16});
+  ASSERT_TRUE(tiled.has_value()) << tiled.error().message;
+  expect_identical(*tiled, *untiled);
+}
+
 TEST(TiledRender, RealSampleMatchesUntiled) {
   const auto path = rawdev::test::sample("sony_ilce-7s.arw");
   RAWDEV_REQUIRE_SAMPLE(path);

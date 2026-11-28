@@ -124,7 +124,8 @@ TEST_P(DcrawReferenceTest, MatchesDcrawProcess) {
 
   const auto raw = rawdev::io::load_raw(path);
   ASSERT_TRUE(raw.has_value()) << raw.error().message;
-  const auto ours = rawdev::pipeline::develop(*raw);
+  // dcraw does not remove hot pixels, so neither does this comparison.
+  const auto ours = rawdev::pipeline::develop(*raw, {.remove_hot_pixels = false});
   ASSERT_TRUE(ours.has_value()) << ours.error().message;
 
   const Reference reference = develop_with_dcraw(path);
