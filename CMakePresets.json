@@ -9,7 +9,8 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
       }
     },
     {
@@ -42,7 +43,8 @@
       "hidden": true,
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "g++-14"
+        "CMAKE_CXX_COMPILER": "g++-14",
+        "VCPKG_TARGET_TRIPLET": "x64-linux-rawdev"
       },
       "environment": { "CC": "gcc-14", "CXX": "g++-14" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
@@ -52,10 +54,11 @@
       "hidden": true,
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "clang++-18",
-        "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "clang-scan-deps-18"
+        "CMAKE_CXX_COMPILER": "clang++-19",
+        "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "clang-scan-deps-19",
+        "VCPKG_TARGET_TRIPLET": "x64-linux-rawdev"
       },
-      "environment": { "CC": "clang-18", "CXX": "clang++-18" },
+      "environment": { "CC": "clang-19", "CXX": "clang++-19" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     },
     {
@@ -70,7 +73,8 @@
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "$env{LLVM_ROOT}/bin/clang++",
         "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps",
-        "CMAKE_EXE_LINKER_FLAGS": "-L$env{LLVM_ROOT}/lib/c++ -L$env{LLVM_ROOT}/lib/unwind -lunwind -Wl,-rpath,$env{LLVM_ROOT}/lib/c++"
+        "CMAKE_EXE_LINKER_FLAGS": "-L$env{LLVM_ROOT}/lib/c++ -L$env{LLVM_ROOT}/lib/unwind -lunwind -Wl,-rpath,$env{LLVM_ROOT}/lib/c++",
+        "VCPKG_TARGET_TRIPLET": "arm64-osx-rawdev"
       },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
     },
@@ -78,11 +82,11 @@
     { "name": "windows-msvc-release", "displayName": "Windows MSVC Release", "inherits": ["windows-msvc", "release"] },
     { "name": "linux-gcc-debug", "displayName": "Linux GCC 14 Debug", "inherits": ["linux-gcc", "debug"] },
     { "name": "linux-gcc-release", "displayName": "Linux GCC 14 Release", "inherits": ["linux-gcc", "release"] },
-    { "name": "linux-clang-debug", "displayName": "Linux Clang 18 Debug", "inherits": ["linux-clang", "debug"] },
-    { "name": "linux-clang-release", "displayName": "Linux Clang 18 Release", "inherits": ["linux-clang", "release"] },
+    { "name": "linux-clang-debug", "displayName": "Linux Clang 19 Debug", "inherits": ["linux-clang", "debug"] },
+    { "name": "linux-clang-release", "displayName": "Linux Clang 19 Release", "inherits": ["linux-clang", "release"] },
     {
       "name": "linux-clang-asan",
-      "displayName": "Linux Clang 18 ASan + UBSan",
+      "displayName": "Linux Clang 19 ASan + UBSan",
       "inherits": ["linux-clang", "debug"],
       "cacheVariables": { "RAWDEV_ENABLE_SANITIZERS": "ON" }
     },
