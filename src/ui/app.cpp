@@ -32,6 +32,7 @@
 #include "rawdev/engine/clock.hpp"
 #include "rawdev/engine/thread_pool.hpp"
 
+#include "file_dialog.hpp"
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -218,6 +219,16 @@ void open_file(App& app) {
   output.replace_extension(".jpg");
   copy_to(app.export_path, utf8(output));
   app.render_pending = true;
+}
+
+/// Opens a photo chosen in the system window, which starts in the folder of
+/// the open photo. Cancelling changes nothing.
+void browse_for_raw(App& app) {
+  const std::filesystem::path start = app.raw_path.empty() ? std::filesystem::path{} : app.raw_path.parent_path();
+  if (const auto chosen = choose_raw_file(start)) {
+    copy_to(app.path, utf8(*chosen));
+    open_file(app);
+  }
 }
 
 /// Writes the committed sliders next to the photo.
@@ -574,12 +585,17 @@ void draw_controls(App& app) {
   ImGui::PushItemWidth(-ImGui::GetFontSize() * 11.0F);
 
   ImGui::TextUnformatted("RAW file");
-  ImGui::SetNextItemWidth(-60.0F);
+  ImGui::SetNextItemWidth(-(button_room("Open") + button_room("Browse...")));
   const bool enter = ImGui::InputText("##path", app.path.data(), app.path.size(), ImGuiInputTextFlags_EnterReturnsTrue);
   ImGui::SameLine();
   if (ImGui::Button("Open") || enter) {
     open_file(app);
   }
+  ImGui::SameLine();
+  if (ImGui::Button("Browse...")) {
+    browse_for_raw(app);
+  }
+  ImGui::SetItemTooltip("Choose a RAW photo in the system window (Ctrl+O)");
   if (!app.load_error.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 90, 90, 255));
     ImGui::TextWrapped("%s", app.load_error.c_str());
@@ -674,7 +690,10 @@ void draw_preview(const App& app) {
       draw->AddText(ImVec2(corner.x + pad, corner.y + pad), IM_COL32(255, 255, 255, 255), "Original");
     }
   } else {
-    ImGui::TextDisabled("Open a RAW file (path on the left, or drop it here). Help: menu Help.");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped(
+        "Open a RAW file: Browse... or File > Open (Ctrl+O), a path on the left, or drop it here. Help: menu Help.");
+    ImGui::PopStyleColor();
   }
   ImGui::EndChild();
 }
@@ -762,6 +781,12 @@ int run_gui(const std::string& initial_file) {
                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_MenuBar |
                        ImGuiWindowFlags_NoBringToFrontOnFocus);
       if (ImGui::BeginMenuBar()) {
+        if (ImGui::BeginMenu("File")) {
+          if (ImGui::MenuItem("Open...", "Ctrl+O")) {
+            browse_for_raw(app);
+          }
+          ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Edit")) {
           if (ImGui::MenuItem("Undo", "Ctrl+Z", false, app.history.can_undo())) {
             undo(app);
@@ -788,6 +813,9 @@ int run_gui(const std::string& initial_file) {
       ImGui::End();
       commit_sliders(app);
       if (!ImGui::GetIO().WantTextInput) {
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) {
+          browse_for_raw(app);
+        }
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
           undo(app);
         }
