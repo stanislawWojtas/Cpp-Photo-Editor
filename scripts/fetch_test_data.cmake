@@ -39,8 +39,9 @@ set(_samples
     "ci|apple_iphone_12_pro_proraw.dng|4264|e91e77a4533ed7cce551d83330676ea5c47dd5e55fb38adda7819366afdbdfc2"
     # Fujifilm X-Trans (reported as unsupported sensor)
     "ci|fujifilm_x-s10_xtrans.raf|4190|9419d1408ebf850395e5dd563beb96309466546252caf541466034c9cb7e9724"
+    # Bayer, Nikon NEF
+    "ci|nikon_d3000.nef|2161|a07ee8a0b1ff7a1ad06085306ef8f9a197d95fec639994467317c56108eeb435"
     # Extra makes for local runs
-    "full|nikon_d3000.nef|2161|a07ee8a0b1ff7a1ad06085306ef8f9a197d95fec639994467317c56108eeb435"
     "full|canon_eos_20d.cr2|1018|db78660d48589130d99e0bc621424851eb0f84df052634fb5bc89c7a02fe7033"
     "full|olympus_e-10.orf|5424|2bfdade72439017a60a47aad1e5bbcb1aca36f2be7a21e94a4257a678fb6f4da")
 

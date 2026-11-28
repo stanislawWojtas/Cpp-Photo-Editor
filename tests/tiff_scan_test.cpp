@@ -121,4 +121,21 @@ TEST(TiffScan, HandlesEveryTruncationWithoutCrashing) {
   SUCCEED();
 }
 
+TEST(TiffScan, ReadsCompressionStoredAsLong) {
+  TiffBuilder tiff;
+  tiff.add_long(259, rawdev::io::detail::tiff_compression_jpeg_xl);
+  EXPECT_EQ(tiff_compressions(tiff.build()), (std::vector<std::uint16_t>{52546}));
+}
+
+TEST(TiffScan, CapsTheWorkQueueForHugeSubIfdLists) {
+  // One IFD whose SubIFDs tag lists 100000 offsets, all pointing at itself.
+  constexpr std::uint32_t offsets = 100000;
+  std::vector<std::uint32_t> list(offsets, 8);
+  TiffBuilder tiff;
+  tiff.add_short(259, 1);
+  tiff.add_longs(330, list);
+  const auto bytes = tiff.build();
+  EXPECT_EQ(tiff_compressions(bytes), (std::vector<std::uint16_t>{1}));
+}
+
 }  // namespace

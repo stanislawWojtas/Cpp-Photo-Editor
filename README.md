@@ -97,11 +97,11 @@ trafiają do repozytorium: skrypt pobiera je do katalogu `testdata/raw/` (ignoro
 Działa tak samo na Windows, Linux i macOS:
 
 ```bash
-cmake -P scripts/fetch_test_data.cmake                          # zestaw CI (~75 MB)
+cmake -P scripts/fetch_test_data.cmake                          # zestaw CI (~85 MB)
 cmake -DRAWDEV_SAMPLE_SET=full -P scripts/fetch_test_data.cmake  # dodatkowe aparaty
 ```
 
-Zestaw CI: Panasonic RW2, Canon CR3, Sony ARW, iPhone XS DNG (Bayer), iPhone 12 Pro (Apple ProRAW) i Fujifilm X-S10
+Zestaw CI: Panasonic RW2, Canon CR3, Sony ARW, Nikon NEF, iPhone XS DNG (Bayer), iPhone 12 Pro (Apple ProRAW) i Fujifilm X-S10
 (X-Trans). Bez pobranych plików testy na próbkach są pomijane (`SKIPPED`); w CI zmienna `RAWDEV_REQUIRE_TEST_DATA=1`
 zamienia brak pliku w błąd. Inny katalog z próbkami można wskazać zmienną `RAWDEV_TEST_DATA_DIR`.
 

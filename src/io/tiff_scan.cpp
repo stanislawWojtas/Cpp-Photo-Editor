@@ -29,6 +29,9 @@ constexpr std::uint16_t type_ifd = 13;
 constexpr std::size_t entry_size = 12;
 constexpr std::size_t max_ifds = 64;
 constexpr std::size_t max_entries_per_ifd = 1024;
+// Bounds the work queue: a hostile file could otherwise list millions of
+// SubIFD offsets (entries per IFD x offsets per entry).
+constexpr std::size_t max_pending = 256;
 
 class TiffReader {
  public:
@@ -109,6 +112,11 @@ std::vector<std::uint16_t> tiff_compressions(std::span<const std::byte> bytes) {
         if (const auto value = reader.u16(entry + 8)) {
           result.push_back(*value);
         }
+      } else if (*tag == tag_compression && *type == type_long) {
+        // TIFF allows LONG as well; compression codes fit in 16 bits.
+        if (const auto value = reader.u32(entry + 8); value && *value <= 0xFFFFU) {
+          result.push_back(static_cast<std::uint16_t>(*value));
+        }
       } else if (*tag == tag_sub_ifds && (*type == type_long || *type == type_ifd)) {
         // A single offset is stored inline; several are stored at an offset.
         std::size_t list = entry + 8;
@@ -120,6 +128,9 @@ std::vector<std::uint16_t> tiff_compressions(std::span<const std::byte> bytes) {
           list = *at;
         }
         for (std::uint32_t n = 0; n < *values && n < max_ifds; ++n) {
+          if (pending.size() >= max_pending) {
+            break;
+          }
           if (const auto sub = reader.u32(list + (static_cast<std::size_t>(n) * 4))) {
             pending.push_back(*sub);
           }
@@ -127,7 +138,8 @@ std::vector<std::uint16_t> tiff_compressions(std::span<const std::byte> bytes) {
       }
     }
 
-    if (const auto next = reader.u32(ifd + 2 + (static_cast<std::size_t>(*count) * entry_size))) {
+    if (const auto next = reader.u32(ifd + 2 + (static_cast<std::size_t>(*count) * entry_size));
+        next && pending.size() < max_pending) {
       pending.push_back(*next);
     }
   }
