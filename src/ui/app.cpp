@@ -362,6 +362,17 @@ void draw_help(App& app) {
     ImGui::BulletText("Export: full resolution; .jpg (8 bit), .png or .tif (16 bit), sRGB.");
     ImGui::Separator();
     ImGui::TextWrapped(
+        "Sliders: type an exact value in the field next to a slider; double-click its name to reset it. "
+        "Changed sliders have orange names.");
+    ImGui::TextWrapped(
+        "Show original (\\ key) shows the photo without your edits. Show clipping (J key) marks highlights "
+        "without detail red and pure black shadows blue.");
+    ImGui::TextWrapped(
+        "Presets: choose one from the list to apply it (Ctrl+Z undoes it), type a name and press Save to "
+        "store the current sliders, Delete removes the chosen one. Edit > Copy/Paste settings "
+        "(Ctrl+Shift+C / Ctrl+Shift+V) moves the settings to another photo through the clipboard.");
+    ImGui::Separator();
+    ImGui::TextWrapped(
         "The preview is a reduced copy rendered on all CPU cores; the time of the last render "
         "and the RGB histogram are shown on the left.");
     ImGui::TextWrapped("Sample RAW files (CC0): https://raw.pixls.us");

@@ -111,11 +111,18 @@ rawdev --gui zdjecie.cr3    # okno od razu z tym zdjęciem
 * **Develop**: ekspozycja (EV) z przyciskiem *Auto* (z histogramu), balans bieli (*As shot* albo temperatura
   i odcień), kontrast, odzyskiwanie świateł, cienie, światła, nasycenie. **Detail**: odszumianie, wyostrzanie
   (siła, promień).
-* **Preview**: czas ostatniego renderu w ms i histogram RGB. Ruch suwaka przerywa trwający render, więc okno się nie
-  blokuje.
-* **Preset**: *Load preset* / *Save preset* (ten sam JSON co ustawienia zdjęcia).
+* **Suwaki**: obok każdego jest pole, w które można wpisać dokładną wartość. Podwójne kliknięcie nazwy suwaka
+  przywraca wartość domyślną. Nazwa zmienionego suwaka jest pomarańczowa.
+* **Preview**: *Show original* (klawisz `\`) pokazuje zdjęcie bez twoich zmian, do porównania przed/po. *Show
+  clipping* (klawisz `J`) zaznacza przepalone światła na czerwono i czarne cienie na niebiesko. Pod spodem czas
+  ostatniego renderu w ms i histogram RGB. Ruch suwaka przerywa trwający render, więc okno się nie blokuje.
+* **Presets**: lista zapisanych presetów (wybór od razu stosuje preset, Ctrl+Z cofa), pole nazwy z *Save* i *Delete*.
+  Presety to pliki JSON w `~/Library/Application Support/RawDev/presets` (macOS), `%APPDATA%\RawDev\presets`
+  (Windows) albo `~/.config/rawdev/presets` (Linux). W *Preset file* można wczytać lub zapisać preset pod dowolną
+  ścieżką, np. dla wiersza poleceń.
 * **Export**: ścieżka `.jpg`, `.png` lub `.tif`, plik w pełnej rozdzielczości liczony w tle.
-* **Edit → Undo/Redo** (Ctrl+Z / Ctrl+Y) i **Help**.
+* **Edit → Undo/Redo** (Ctrl+Z / Ctrl+Y), **Edit → Copy/Paste settings** (Ctrl+Shift+C / Ctrl+Shift+V: ustawienia
+  przez schowek, np. na następne zdjęcie) i **Help**.
 
 Ustawienia każdego zdjęcia zapisują się w `zdjecie.cr3.rawdev.json` obok niego i wracają przy ponownym otwarciu.
 Teksty okna są po angielsku, bo domyślna czcionka Dear ImGui nie ma polskich znaków.
