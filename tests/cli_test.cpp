@@ -18,10 +18,11 @@ using rawdev::cli::Mode;
   return rawdev::cli::parse_arguments(args);
 }
 
-TEST(Cli, NoArgumentsPrintsBuildInfo) {
+TEST(Cli, NoArgumentsOpensTheGui) {
   const auto options = parse({});
   ASSERT_TRUE(options.has_value());
-  EXPECT_EQ(options->mode, Mode::BuildInfo);
+  EXPECT_EQ(options->mode, Mode::Gui);
+  EXPECT_EQ(parse({"--build-info"})->mode, Mode::BuildInfo);
 }
 
 TEST(Cli, FileAloneShowsMetadata) {

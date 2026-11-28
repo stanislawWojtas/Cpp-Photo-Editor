@@ -12,6 +12,7 @@ module;
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -353,6 +354,11 @@ void FusedPointStage::process_region(const Input& in, Output& out, const Params&
   const float gain = params.exposure_gain;
   const auto m = to_float(params.camera_to_working);
   const auto o = to_float(rec2020_to_srgb);
+  const float contrast = params.contrast;
+  const bool apply_contrast = contrast != 1.0F;
+  constexpr float grey = 0.18F;
+  // Power curve pivoting on 18 % grey; negative values (out of gamut) stay linear.
+  const auto curve = [contrast](float x) { return x > 0.0F ? grey * std::pow(x / grey, contrast) : x; };
 
   for (std::size_t y = region.y; y < region.bottom(); ++y) {
     // Contiguous row segments of the three input and output planes.
@@ -370,9 +376,14 @@ void FusedPointStage::process_region(const Input& in, Output& out, const Params&
       const float g = std::min(g_in[i] * wb[1], 1.0F) * gain;
       const float b = std::min(b_in[i] * wb[2], 1.0F) * gain;
       // Camera -> Rec.2020 (working space).
-      const float wr = (m[0][0] * r) + (m[0][1] * g) + (m[0][2] * b);
-      const float wg = (m[1][0] * r) + (m[1][1] * g) + (m[1][2] * b);
-      const float wbl = (m[2][0] * r) + (m[2][1] * g) + (m[2][2] * b);
+      float wr = (m[0][0] * r) + (m[0][1] * g) + (m[0][2] * b);
+      float wg = (m[1][0] * r) + (m[1][1] * g) + (m[1][2] * b);
+      float wbl = (m[2][0] * r) + (m[2][1] * g) + (m[2][2] * b);
+      if (apply_contrast) {
+        wr = curve(wr);
+        wg = curve(wg);
+        wbl = curve(wbl);
+      }
       // Rec.2020 -> sRGB, clip and encode.
       r_out[i] = srgb_encode((o[0][0] * wr) + (o[0][1] * wg) + (o[0][2] * wbl));
       g_out[i] = srgb_encode((o[1][0] * wr) + (o[1][1] * wg) + (o[1][2] * wbl));

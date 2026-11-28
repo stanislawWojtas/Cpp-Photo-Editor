@@ -1,6 +1,7 @@
 // Module rawdev.cli: minimal command line parser for stage 3.
 //
-//   rawdev                          build information
+//   rawdev                          the GUI
+//   rawdev --build-info             build information
 //   rawdev FILE                     RAW metadata
 //   rawdev FILE -o OUT [options]    develop FILE and export OUT (.jpg, .png, .tif)
 //
@@ -26,10 +27,10 @@ import rawdev.pipeline;
 
 export namespace rawdev::cli {
 
-enum class Mode : std::uint8_t { BuildInfo, Help, Version, Info, Develop };
+enum class Mode : std::uint8_t { Gui, BuildInfo, Help, Version, Info, Develop };
 
 struct Options {
-  Mode mode = Mode::BuildInfo;
+  Mode mode = Mode::Gui;
   /// Paths as given on the command line.
   std::string input;
   std::string output;

@@ -96,6 +96,8 @@ enum class PipelineErrorCode : std::uint8_t {
   InvalidWhiteBalance,
   /// Exposure outside -10 .. +10 EV.
   InvalidExposure,
+  /// Contrast exponent outside 0.25 .. 4.
+  InvalidContrast,
   OutOfMemory,
 };
 
@@ -186,6 +188,9 @@ struct FusedPointParams {
   float exposure_gain = 1.0F;
   /// White-balanced camera RGB -> linear Rec.2020.
   core::Matrix3 camera_to_working = core::identity3();
+  /// Contrast exponent around 18 % grey in the working space:
+  /// x -> 0.18 * (x / 0.18)^contrast. 1 leaves the image unchanged.
+  float contrast = 1.0F;
 };
 
 /// Every per-pixel operation after demosaicing in a single pass: white
@@ -278,6 +283,8 @@ struct DevelopSettings {
   WhiteBalanceSetting white_balance = AsShotWhiteBalance{};
   /// Exposure correction in EV (-10 .. +10).
   double exposure_ev = 0.0;
+  /// Contrast exponent (0.25 .. 4, 1 = unchanged), see FusedPointParams.
+  double contrast = 1.0;
 };
 
 /// Parameters of the fused point stage for a file and its settings.

@@ -22,6 +22,7 @@
 
 #include "rawdev/engine/cancellable_task.hpp"
 #include "rawdev/engine/thread_pool.hpp"
+#include "rawdev/ui/app.hpp"
 
 // engine.hpp imports the pipeline modules: it comes after every other
 // #include (GCC 14 cannot merge headers included after an import).
@@ -109,9 +110,11 @@ int run(std::span<char* const> argv) {
     case rawdev::cli::Mode::Develop:
       return develop(*options);
     case rawdev::cli::Mode::BuildInfo:
+      return print_build_info();
+    case rawdev::cli::Mode::Gui:
       break;
   }
-  return print_build_info();
+  return rawdev::ui::run_gui();
 }
 
 int print_build_info() {

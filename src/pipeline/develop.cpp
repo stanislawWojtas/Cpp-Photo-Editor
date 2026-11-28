@@ -153,6 +153,9 @@ std::expected<FusedPointParams, PipelineError> point_params(const io::RawMetadat
   if (!(settings.exposure_ev >= -10.0 && settings.exposure_ev <= 10.0)) {
     return fail(PipelineErrorCode::InvalidExposure, "exposure must be between -10 and +10 EV");
   }
+  if (!(settings.contrast >= 0.25 && settings.contrast <= 4.0)) {
+    return fail(PipelineErrorCode::InvalidContrast, "contrast must be between 0.25 and 4");
+  }
   const auto multipliers = resolve_white_balance(settings.white_balance, metadata);
   if (!multipliers) {
     return std::unexpected<PipelineError>(multipliers.error());
@@ -160,7 +163,8 @@ std::expected<FusedPointParams, PipelineError> point_params(const io::RawMetadat
   return std::expected<FusedPointParams, PipelineError>{
       std::in_place, FusedPointParams{.white_balance = *multipliers,
                                       .exposure_gain = static_cast<float>(std::exp2(settings.exposure_ev)),
-                                      .camera_to_working = camera_to_rec2020(metadata)}};
+                                      .camera_to_working = camera_to_rec2020(metadata),
+                                      .contrast = static_cast<float>(settings.contrast)}};
 }
 
 std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw, const DevelopSettings& settings) {

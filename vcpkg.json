@@ -8,7 +8,12 @@
   "dependencies": [
     "benchmark",
     "boost-signals2",
+    "glfw3",
     "gtest",
+    {
+      "name": "imgui",
+      "features": ["glfw-binding", "opengl3-binding"]
+    },
     "libjpeg-turbo",
     "libpng",
     {

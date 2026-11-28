@@ -166,6 +166,11 @@ void DevelopSession::set_exposure(double ev) {
   impl_->parameter_changed.emit(static_cast<int>(StageId::PointOps));
 }
 
+void DevelopSession::set_contrast(double contrast) {
+  impl_->settings.contrast = contrast;
+  impl_->parameter_changed.emit(static_cast<int>(StageId::PointOps));
+}
+
 const pipeline::DevelopSettings& DevelopSession::settings() const noexcept {
   return impl_->settings;
 }

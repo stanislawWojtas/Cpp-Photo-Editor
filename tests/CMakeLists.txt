@@ -18,7 +18,8 @@ add_executable(
   export_test.cpp
   cli_test.cpp
   develop_reference_test.cpp
-  engine_test.cpp)
+  engine_test.cpp
+  ui_test.cpp)
 
 # RAW samples from scripts/fetch_test_data.cmake; RAWDEV_TEST_DATA_DIR in the
 # environment overrides this location at run time.
@@ -35,6 +36,7 @@ target_link_libraries(
           rawdev::io
           rawdev::pipeline
           rawdev::cli
+          rawdev::ui
           rawdev::options
           libraw::raw_r
           JPEG::JPEG

@@ -1,0 +1,464 @@
+// The RawDev window: GLFW + OpenGL 3.3 + Dear ImGui.
+//
+// Threads: the GUI thread draws and owns all state. The preview is rendered
+// by a DevelopSession on a CancellableTask; a new slider value stops the
+// running render (checked between tiles) and starts a new one. The session
+// is only touched by the render task while it runs and by the GUI thread
+// after that task has been joined, never by both at once (DevelopSession is
+// not thread-safe). Full-resolution export runs on its own task.
+
+#include "rawdev/ui/app.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "rawdev/engine/cancellable_task.hpp"
+#include "rawdev/engine/clock.hpp"
+#include "rawdev/engine/thread_pool.hpp"
+
+#include <GLFW/glfw3.h>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
+
+// engine.hpp imports the pipeline modules: it comes after every other
+// #include (GCC 14 cannot merge headers included after an import).
+#include "rawdev/engine/engine.hpp"
+
+import rawdev.core;
+import rawdev.io;
+import rawdev.pipeline;
+import rawdev.ui;
+
+namespace rawdev::ui {
+
+namespace {
+
+constexpr std::size_t preview_max_side = 1600;
+constexpr float panel_width = 330.0F;
+
+// ---------------------------------------------------------------------------
+// Preview rendering on a background task
+// ---------------------------------------------------------------------------
+
+struct PreviewResult {
+  std::shared_ptr<const pipeline::RgbImage> image;
+  Histogram histogram{};
+  double milliseconds = 0.0;
+  std::string error;
+};
+
+class PreviewRenderer {
+ public:
+  void open(io::RawImage preview) {
+    stop();
+    session_ = std::make_unique<engine::DevelopSession>(std::move(preview));
+  }
+
+  /// Cancels the running render (if any) and starts one with `settings`.
+  void request(const pipeline::DevelopSettings& settings) {
+    if (session_ == nullptr) {
+      return;
+    }
+    stop();
+    task_ = std::make_unique<engine::CancellableTask>([this, settings](std::stop_token token) {
+      // Only this task touches the session while it runs.
+      session_->set_white_balance(settings.white_balance);
+      session_->set_exposure(settings.exposure_ev);
+      session_->set_contrast(settings.contrast);
+      const std::int64_t start = engine::steady_now_ns();
+      auto rendered = session_->render(token);
+      PreviewResult result;
+      result.milliseconds = static_cast<double>(engine::steady_now_ns() - start) / 1.0e6;
+      if (rendered) {
+        result.image = *rendered;
+        result.histogram = histogram(**rendered);
+      } else if (rendered.error().code == engine::RenderErrorCode::Cancelled) {
+        return;  // a newer request replaces this one
+      } else {
+        result.error = rendered.error().message;
+      }
+      const std::scoped_lock lock{mutex_};
+      latest_ = std::move(result);
+    });
+  }
+
+  /// The newest finished render, once.
+  [[nodiscard]] std::optional<PreviewResult> take() {
+    const std::scoped_lock lock{mutex_};
+    return std::exchange(latest_, std::nullopt);
+  }
+
+  [[nodiscard]] bool busy() const { return task_ != nullptr && !task_->finished(); }
+
+  void stop() {
+    if (task_ != nullptr) {
+      task_->request_stop();
+      task_.reset();  // joins
+    }
+  }
+
+  ~PreviewRenderer() { stop(); }
+
+ private:
+  std::unique_ptr<engine::DevelopSession> session_;
+  std::unique_ptr<engine::CancellableTask> task_;
+  std::mutex mutex_;
+  std::optional<PreviewResult> latest_;
+};
+
+// ---------------------------------------------------------------------------
+// Application state
+// ---------------------------------------------------------------------------
+
+struct ExportStatus {
+  std::mutex mutex;
+  std::string message;
+};
+
+struct App {
+  std::array<char, 1024> path{};
+  std::array<char, 1024> export_path{};
+  std::string load_error;
+  std::string camera;
+  std::shared_ptr<const io::RawImage> raw;  // full resolution, shared with export
+  SliderState sliders;
+  SliderState rendered_sliders;
+  bool render_pending = false;
+  PreviewRenderer preview;
+  GLuint texture = 0;
+  int texture_width = 0;
+  int texture_height = 0;
+  Histogram histogram{};
+  double render_ms = 0.0;
+  std::string render_error;
+  std::unique_ptr<engine::CancellableTask> export_task;
+  std::shared_ptr<ExportStatus> export_status = std::make_shared<ExportStatus>();
+  bool show_help = true;
+};
+
+void copy_to(std::array<char, 1024>& target, const std::string& text) {
+  std::snprintf(target.data(), target.size(), "%s", text.c_str());
+}
+
+void open_file(App& app) {
+  const std::filesystem::path path{std::u8string{reinterpret_cast<const char8_t*>(app.path.data())}};
+  auto loaded = io::load_raw(path);
+  if (!loaded) {
+    app.load_error = loaded.error().message;
+    return;
+  }
+  app.load_error.clear();
+  app.render_error.clear();
+  app.camera = loaded->metadata.camera.normalized_make + " " + loaded->metadata.camera.normalized_model + ", " +
+               std::to_string(loaded->metadata.size.width) + " x " + std::to_string(loaded->metadata.size.height);
+  app.preview.open(make_preview(*loaded, preview_max_side));
+  app.raw = std::make_shared<const io::RawImage>(std::move(*loaded));
+  auto output = path;
+  output.replace_extension(".jpg");
+  copy_to(app.export_path, output.string());
+  app.render_pending = true;
+}
+
+void upload_texture(App& app, const pipeline::RgbImage& image) {
+  const std::size_t w = image.width();
+  const std::size_t h = image.height();
+  std::vector<std::uint8_t> rgba(w * h * 4);
+  for (std::size_t i = 0; i < w * h; ++i) {
+    for (std::size_t c = 0; c < 3; ++c) {
+      rgba[(i * 4) + c] = static_cast<std::uint8_t>(std::clamp(image.plane_data(c)[i], 0.0F, 1.0F) * 255.0F + 0.5F);
+    }
+    rgba[(i * 4) + 3] = 255;
+  }
+  if (app.texture == 0) {
+    glGenTextures(1, &app.texture);
+  }
+  glBindTexture(GL_TEXTURE_2D, app.texture);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, rgba.data());
+  app.texture_width = static_cast<int>(w);
+  app.texture_height = static_cast<int>(h);
+}
+
+void start_export(App& app) {
+  if (app.raw == nullptr || (app.export_task != nullptr && !app.export_task->finished())) {
+    return;
+  }
+  const std::filesystem::path output{std::u8string{reinterpret_cast<const char8_t*>(app.export_path.data())}};
+  const auto format = io::format_from_extension(output);
+  if (!format) {
+    const std::scoped_lock lock{app.export_status->mutex};
+    app.export_status->message = "Unknown format: use .jpg, .png or .tif";
+    return;
+  }
+  {
+    const std::scoped_lock lock{app.export_status->mutex};
+    app.export_status->message = "Exporting...";
+  }
+  app.export_task = std::make_unique<engine::CancellableTask>([raw = app.raw, settings = to_settings(app.sliders),
+                                                               status = app.export_status, output,
+                                                               format = *format](std::stop_token token) {
+    engine::ThreadPool pool;
+    const auto image = engine::develop_tiled(*raw, settings, pool, {}, token);
+    std::string message;
+    if (!image) {
+      message = "Export failed: " + image.error().message;
+    } else if (const auto written = io::export_image(*image, output, {.format = format}); !written) {
+      message = "Export failed: " + written.error().message;
+    } else {
+      message = "Saved " + output.string();
+    }
+    const std::scoped_lock lock{status->mutex};
+    status->message = std::move(message);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+void draw_help(App& app) {
+  if (!app.show_help) {
+    return;
+  }
+  ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_FirstUseEver);
+  if (ImGui::Begin("Help", &app.show_help)) {
+    ImGui::TextWrapped("RawDev develops RAW photos (CR2, CR3, NEF, ARW, RW2, ORF, DNG incl. Apple ProRAW).");
+    ImGui::Separator();
+    ImGui::TextWrapped("Open: type the path of a RAW file and press Open, or drop the file on the window.");
+    ImGui::BulletText("Exposure: brightness in stops (EV); +1 doubles the light.");
+    ImGui::BulletText("White balance: 'As shot' uses the camera setting; otherwise Temperature (K) sets");
+    ImGui::TextWrapped("    the light colour (lower = warmer light corrected, image gets bluer) and Tint");
+    ImGui::TextWrapped("    shifts green (-) or magenta (+).");
+    ImGui::BulletText("Contrast: steeper or flatter tones around mid grey.");
+    ImGui::BulletText("Export: full resolution; .jpg (8 bit), .png or .tif (16 bit), sRGB.");
+    ImGui::Separator();
+    ImGui::TextWrapped(
+        "The preview is a reduced copy rendered on all CPU cores; the time of the last render "
+        "and the RGB histogram are shown on the left.");
+    ImGui::TextWrapped("Sample RAW files (CC0): https://raw.pixls.us");
+    ImGui::TextWrapped("Command line: rawdev --help");
+  }
+  ImGui::End();
+}
+
+void draw_histogram(const App& app) {
+  const ImVec2 size{panel_width - 20.0F, 90.0F};
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const ImVec2 origin = ImGui::GetCursorScreenPos();
+  draw->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(20, 20, 20, 255));
+  const std::array<ImU32, 3> colors{IM_COL32(255, 60, 60, 140), IM_COL32(60, 255, 60, 140),
+                                    IM_COL32(80, 120, 255, 140)};
+  const float bin_width = size.x / 256.0F;
+  for (std::size_t c = 0; c < 3; ++c) {
+    for (std::size_t i = 0; i < 256; ++i) {
+      const float x = origin.x + (static_cast<float>(i) * bin_width);
+      const float height = app.histogram[c][i] * size.y;
+      draw->AddRectFilled(ImVec2(x, origin.y + size.y - height), ImVec2(x + bin_width, origin.y + size.y), colors[c]);
+    }
+  }
+  ImGui::Dummy(size);
+}
+
+void draw_controls(App& app) {
+  ImGui::BeginChild("controls", ImVec2(panel_width, 0), ImGuiChildFlags_Borders);
+
+  ImGui::TextUnformatted("RAW file");
+  ImGui::SetNextItemWidth(-60.0F);
+  const bool enter = ImGui::InputText("##path", app.path.data(), app.path.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+  ImGui::SameLine();
+  if (ImGui::Button("Open") || enter) {
+    open_file(app);
+  }
+  if (!app.load_error.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 90, 90, 255));
+    ImGui::TextWrapped("%s", app.load_error.c_str());
+    ImGui::PopStyleColor();
+  }
+  if (!app.camera.empty()) {
+    ImGui::TextWrapped("%s", app.camera.c_str());
+  }
+
+  ImGui::SeparatorText("Develop");
+  auto& s = app.sliders;
+  ImGui::SliderFloat("Exposure (EV)", &s.exposure_ev, exposure_min, exposure_max, "%.2f");
+  ImGui::Checkbox("As shot white balance", &s.camera_white_balance);
+  ImGui::BeginDisabled(s.camera_white_balance);
+  ImGui::SliderFloat("Temperature (K)", &s.temperature_k, temperature_min, temperature_max, "%.0f");
+  ImGui::SliderFloat("Tint", &s.tint, -tint_limit, tint_limit, "%.0f");
+  ImGui::EndDisabled();
+  ImGui::SliderFloat("Contrast", &s.contrast, -contrast_limit, contrast_limit, "%.0f");
+  if (ImGui::Button("Reset")) {
+    s = SliderState{};
+  }
+
+  ImGui::SeparatorText("Preview");
+  ImGui::Text("Render: %.1f ms%s", app.render_ms, app.preview.busy() ? " (rendering...)" : "");
+  if (!app.render_error.empty()) {
+    ImGui::TextWrapped("Error: %s", app.render_error.c_str());
+  }
+  draw_histogram(app);
+
+  ImGui::SeparatorText("Export");
+  ImGui::SetNextItemWidth(-1.0F);
+  ImGui::InputText("##export", app.export_path.data(), app.export_path.size());
+  ImGui::BeginDisabled(app.raw == nullptr || (app.export_task != nullptr && !app.export_task->finished()));
+  if (ImGui::Button("Export full resolution")) {
+    start_export(app);
+  }
+  ImGui::EndDisabled();
+  {
+    const std::scoped_lock lock{app.export_status->mutex};
+    if (!app.export_status->message.empty()) {
+      ImGui::TextWrapped("%s", app.export_status->message.c_str());
+    }
+  }
+  ImGui::EndChild();
+}
+
+void draw_preview(const App& app) {
+  ImGui::SameLine();
+  ImGui::BeginChild("preview", ImVec2(0, 0));
+  if (app.texture != 0) {
+    const ImVec2 area = ImGui::GetContentRegionAvail();
+    const float scale =
+        std::min(area.x / static_cast<float>(app.texture_width), area.y / static_cast<float>(app.texture_height));
+    const ImVec2 size{static_cast<float>(app.texture_width) * scale, static_cast<float>(app.texture_height) * scale};
+    ImGui::SetCursorPos(ImVec2((area.x - size.x) * 0.5F, (area.y - size.y) * 0.5F));
+    ImGui::Image(static_cast<ImTextureID>(app.texture), size);
+  } else {
+    ImGui::TextDisabled("Open a RAW file (path on the left, or drop it here).");
+  }
+  ImGui::EndChild();
+}
+
+void on_drop(GLFWwindow* window, int count, const char** paths) {
+  auto* app = static_cast<App*>(glfwGetWindowUserPointer(window));
+  if (app != nullptr && count > 0) {
+    copy_to(app->path, paths[0]);
+    open_file(*app);
+  }
+}
+
+}  // namespace
+
+int run_gui() {
+  if (glfwInit() == GLFW_FALSE) {
+    std::fprintf(stderr, "rawdev: cannot initialise GLFW (no display?)\n");
+    return 1;
+  }
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+  glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);  // required on macOS
+  GLFWwindow* window = glfwCreateWindow(1400, 860, "RawDev", nullptr, nullptr);
+  if (window == nullptr) {
+    std::fprintf(stderr, "rawdev: cannot create an OpenGL 3.3 window\n");
+    glfwTerminate();
+    return 1;
+  }
+  glfwMakeContextCurrent(window);
+  glfwSwapInterval(1);
+
+  IMGUI_CHECKVERSION();
+  ImGui::CreateContext();
+  ImGui::GetIO().IniFilename = nullptr;
+  ImGui::StyleColorsDark();
+  float x_scale = 1.0F;
+  float y_scale = 1.0F;
+  glfwGetWindowContentScale(window, &x_scale, &y_scale);
+  ImGui::GetStyle().ScaleAllSizes(x_scale);
+  ImGui::GetStyle().FontScaleDpi = x_scale;
+  ImGui_ImplGlfw_InitForOpenGL(window, true);
+  ImGui_ImplOpenGL3_Init("#version 330");
+
+  {
+    App app;
+    glfwSetWindowUserPointer(window, &app);
+    glfwSetDropCallback(window, on_drop);
+
+    while (glfwWindowShouldClose(window) == GLFW_FALSE) {
+      glfwPollEvents();
+
+      // A slider changed: cancel the outdated render and start a new one.
+      if (app.raw != nullptr && (app.render_pending || app.sliders != app.rendered_sliders)) {
+        app.rendered_sliders = app.sliders;
+        app.render_pending = false;
+        app.preview.request(to_settings(app.sliders));
+      }
+      if (auto result = app.preview.take()) {
+        app.render_ms = result->milliseconds;
+        app.render_error = result->error;
+        if (result->image != nullptr) {
+          upload_texture(app, *result->image);
+          app.histogram = result->histogram;
+        }
+      }
+
+      ImGui_ImplOpenGL3_NewFrame();
+      ImGui_ImplGlfw_NewFrame();
+      ImGui::NewFrame();
+
+      const ImGuiViewport* viewport = ImGui::GetMainViewport();
+      ImGui::SetNextWindowPos(viewport->WorkPos);
+      ImGui::SetNextWindowSize(viewport->WorkSize);
+      ImGui::Begin("RawDev", nullptr,
+                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_MenuBar |
+                       ImGuiWindowFlags_NoBringToFrontOnFocus);
+      if (ImGui::BeginMenuBar()) {
+        if (ImGui::MenuItem("Help")) {
+          app.show_help = true;
+        }
+        ImGui::EndMenuBar();
+      }
+      draw_controls(app);
+      draw_preview(app);
+      ImGui::End();
+      draw_help(app);
+
+      ImGui::Render();
+      int width = 0;
+      int height = 0;
+      glfwGetFramebufferSize(window, &width, &height);
+      glViewport(0, 0, width, height);
+      glClearColor(0.1F, 0.1F, 0.1F, 1.0F);
+      glClear(GL_COLOR_BUFFER_BIT);
+      ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+      glfwSwapBuffers(window);
+    }
+
+    app.preview.stop();
+    if (app.export_task != nullptr) {
+      app.export_task->wait();  // finish writing the file
+    }
+    if (app.texture != 0) {
+      glDeleteTextures(1, &app.texture);
+    }
+    glfwSetWindowUserPointer(window, nullptr);
+  }
+
+  ImGui_ImplOpenGL3_Shutdown();
+  ImGui_ImplGlfw_Shutdown();
+  ImGui::DestroyContext();
+  glfwDestroyWindow(window);
+  glfwTerminate();
+  return 0;
+}
+
+}  // namespace rawdev::ui
