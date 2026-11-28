@@ -62,7 +62,9 @@ struct BatchReport {
   }
 };
 
-/// Develops every file of the job. While one file is encoded and written on
+/// Develops every file of the job into <out_dir>/<name>.<ext>; inputs with
+/// the same name from different folders get _2, _3... appended instead of
+/// overwriting each other. While one file is encoded and written on
 /// a background thread, the next one is already being developed. A file
 /// that cannot be loaded, developed or written is reported through `log`
 /// and skipped.

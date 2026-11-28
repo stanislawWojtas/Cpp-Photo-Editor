@@ -52,7 +52,13 @@ namespace rawdev::ui {
 namespace {
 
 constexpr std::size_t preview_max_side = 1600;
-constexpr float panel_width = 330.0F;
+constexpr float panel_width_unscaled = 380.0F;
+
+/// Left panel width in pixels; follows the display scale (125 %, 150 %...)
+/// like the fonts, so the slider labels are not cut off.
+[[nodiscard]] float panel_width() {
+  return panel_width_unscaled * ImGui::GetStyle().FontScaleDpi;
+}
 
 // ---------------------------------------------------------------------------
 // Preview rendering on a background task
@@ -156,7 +162,7 @@ struct App {
   std::string render_error;
   std::unique_ptr<engine::CancellableTask> export_task;
   std::shared_ptr<ExportStatus> export_status = std::make_shared<ExportStatus>();
-  bool show_help = true;
+  bool show_help = false;  // opened from the Help menu
 };
 
 /// UTF-8 text of a path. path::string() converts to the ANSI code page on
@@ -338,7 +344,8 @@ void draw_help(App& app) {
 }
 
 void draw_histogram(const App& app) {
-  const ImVec2 size{panel_width - 20.0F, 90.0F};
+  const float scale = ImGui::GetStyle().FontScaleDpi;
+  const ImVec2 size{panel_width() - (20.0F * scale), 90.0F * scale};
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const ImVec2 origin = ImGui::GetCursorScreenPos();
   draw->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(20, 20, 20, 255));
@@ -356,7 +363,9 @@ void draw_histogram(const App& app) {
 }
 
 void draw_controls(App& app) {
-  ImGui::BeginChild("controls", ImVec2(panel_width, 0), ImGuiChildFlags_Borders);
+  ImGui::BeginChild("controls", ImVec2(panel_width(), 0), ImGuiChildFlags_Borders);
+  // Sliders leave room for their labels and the Auto button.
+  ImGui::PushItemWidth(-ImGui::GetFontSize() * 11.0F);
 
   ImGui::TextUnformatted("RAW file");
   ImGui::SetNextItemWidth(-60.0F);
@@ -448,6 +457,7 @@ void draw_controls(App& app) {
       ImGui::TextWrapped("%s", app.export_status->message.c_str());
     }
   }
+  ImGui::PopItemWidth();
   ImGui::EndChild();
 }
 
@@ -462,7 +472,7 @@ void draw_preview(const App& app) {
     ImGui::SetCursorPos(ImVec2((area.x - size.x) * 0.5F, (area.y - size.y) * 0.5F));
     ImGui::Image(static_cast<ImTextureID>(app.texture), size);
   } else {
-    ImGui::TextDisabled("Open a RAW file (path on the left, or drop it here).");
+    ImGui::TextDisabled("Open a RAW file (path on the left, or drop it here). Help: menu Help.");
   }
   ImGui::EndChild();
 }
@@ -477,7 +487,7 @@ void on_drop(GLFWwindow* window, int count, const char** paths) {
 
 }  // namespace
 
-int run_gui() {
+int run_gui(const std::string& initial_file) {
   if (glfwInit() == GLFW_FALSE) {
     std::fprintf(stderr, "rawdev: cannot initialise GLFW (no display?)\n");
     return 1;
@@ -511,6 +521,10 @@ int run_gui() {
     App app;
     glfwSetWindowUserPointer(window, &app);
     glfwSetDropCallback(window, on_drop);
+    if (!initial_file.empty()) {
+      copy_to(app.path, initial_file);
+      open_file(app);
+    }
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
       glfwPollEvents();

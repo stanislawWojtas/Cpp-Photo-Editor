@@ -125,6 +125,7 @@ namespace po = boost::program_options;
       ("version,v", "show the version and exit")
       ("build-info", "show build information and exit")
       ("info", po::value<std::string>(), "print the RAW metadata of a file and exit")
+      ("gui", po::value<std::string>(), "open the window with this RAW file")
       ("output,o", po::value<std::string>(), "output file (one input only); format from its extension")
       ("out", po::value<std::string>(), "output folder for the developed files (default: current folder)")
       ("format", po::value<std::string>(), "jpg (default), png or tif")
@@ -189,6 +190,11 @@ std::expected<Options, std::string> parse_arguments(std::span<const std::string>
   }
   if ((values.count("build-info") != 0)) {
     options.mode = Mode::BuildInfo;
+    return Result{std::in_place, std::move(options)};
+  }
+  if ((values.count("gui") != 0)) {
+    options.mode = Mode::Gui;
+    options.inputs = {values["gui"].as<std::string>()};
     return Result{std::in_place, std::move(options)};
   }
   if ((values.count("info") != 0)) {
