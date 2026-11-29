@@ -37,6 +37,8 @@ namespace {
 // Stage 4 moved white balance after demosaicing (so demosaicing is cached
 // once per file); only clipped highlights change: iPhone XS 70.7 dB, Sony
 // 80.9 dB, Nikon 83.3 dB, the others unchanged.
+// Fujifilm X-S10 RAF (X-Trans 6x6 tile, macOS, LibRaw 0.22.2): 66.2 dB; the
+// border photosites, interpolated differently by dcraw, make most of the gap.
 // The remaining difference comes from dcraw's integer arithmetic and its
 // slightly different XYZ -> sRGB table. 60 dB means an RMS error of 0.1 %
 // (a quarter of an 8-bit step): far below anything visible, yet any real
@@ -148,7 +150,8 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(Sample{"panasonic_dmc-lx7.rw2", min_psnr_db}, Sample{"sony_ilce-7s.arw", min_psnr_db},
                       Sample{"nikon_d3000.nef", min_psnr_db}, Sample{"canon_eos_r6.cr3", min_psnr_db},
                       Sample{"apple_iphone_xs_bayer.dng", min_psnr_db},
-                      Sample{"apple_iphone_12_pro_proraw.dng", min_psnr_db}),
+                      Sample{"apple_iphone_12_pro_proraw.dng", min_psnr_db},
+                      Sample{"fujifilm_x-s10_xtrans.raf", min_psnr_db}),
     [](const auto& test) {
       std::string name = test.param.file;
       std::ranges::replace_if(name, [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) == 0; }, '_');

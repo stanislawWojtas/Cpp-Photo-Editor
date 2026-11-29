@@ -3,11 +3,18 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <variant>
 #include <vector>
 
+// Imports rawdev.io: after every other #include.
+#include "support/xtrans.hpp"
+
+import rawdev.core;
+import rawdev.io;
 import rawdev.pipeline;
 import rawdev.ui;
 
@@ -280,6 +287,44 @@ TEST(PreviewZoom, HundredPercentIsOnePhotoPixelPerScreenPixel) {
   EXPECT_NEAR(rawdev::ui::actual_pixels_zoom(area, 6000.0), 7.5, 1e-9);
   // A photo smaller than the area is never shown below "fit".
   EXPECT_DOUBLE_EQ(rawdev::ui::actual_pixels_zoom(area, 400.0), 1.0);
+}
+
+}  // namespace
+
+namespace {
+
+/// A mosaic where every photosite of colour c reads values[c].
+[[nodiscard]] rawdev::io::RawImage flat_mosaic(const rawdev::io::CfaPattern& cfa, std::size_t width,
+                                               std::size_t height) {
+  constexpr std::array<std::uint16_t, 4> values{1000, 2000, 3000, 2000};  // R, G, B, G2
+  rawdev::io::BayerData mosaic{.mosaic = rawdev::core::Image<std::uint16_t, 1>(width, height), .cfa = cfa};
+  auto plane = mosaic.mosaic.plane(0);
+  for (std::size_t y = 0; y < height; ++y) {
+    for (std::size_t x = 0; x < width; ++x) {
+      plane[y, x] = values[static_cast<std::size_t>(cfa.at(y, x))];
+    }
+  }
+  return {.metadata = {}, .data = std::move(mosaic)};
+}
+
+void expect_flat_rgb(const rawdev::io::RawImage& preview, std::size_t width, std::size_t height) {
+  const auto& pixels = std::get<rawdev::io::LinearRgbData>(preview.data).pixels;
+  ASSERT_EQ(pixels.width(), width);
+  ASSERT_EQ(pixels.height(), height);
+  for (std::size_t c = 0; c < 3; ++c) {
+    for (const std::uint16_t v : pixels.plane_data(c)) {
+      EXPECT_EQ(v, (c + 1) * 1000) << "channel " << c;
+    }
+  }
+}
+
+TEST(Preview, BinsEveryBlockThatHoldsAllColours) {
+  using rawdev::io::CfaColor;
+  // Bayer: one RGB pixel per 2 x 2 tile.
+  const rawdev::io::CfaPattern rggb{{CfaColor::Red, CfaColor::Green, CfaColor::Green2, CfaColor::Blue}};
+  expect_flat_rgb(rawdev::ui::make_preview(flat_mosaic(rggb, 8, 6), 1000), 4, 3);
+  // X-Trans: one RGB pixel per aligned 3 x 3 block (2 R, 5 G, 2 B).
+  expect_flat_rgb(rawdev::ui::make_preview(flat_mosaic(rawdev::test::xtrans_pattern(), 12, 6), 1000), 4, 2);
 }
 
 }  // namespace

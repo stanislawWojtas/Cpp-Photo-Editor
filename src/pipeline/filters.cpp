@@ -247,6 +247,61 @@ void BilateralStage::process(const Input& in, Output& out, const Params& params)
 // Hot pixels
 // ---------------------------------------------------------------------------
 
+namespace {
+
+/// The value of photosite v given its same-colour neighbours: the median of
+/// the neighbours when v is hot, v itself otherwise.
+[[nodiscard]] float unless_hot(float v, std::span<float> neighbours, const HotPixelParams& params) {
+  if (neighbours.empty()) {
+    return v;
+  }
+  const float brightest = *std::ranges::max_element(neighbours);
+  // Hot: at least twice as bright as every same-colour neighbour and
+  // clearly above them. Real detail (edges, small highlights) almost
+  // always has a similar neighbour within 2 pixels.
+  if (v > 2.0F * brightest && v > brightest + params.threshold) {
+    const auto middle = neighbours.begin() + static_cast<std::ptrdiff_t>(neighbours.size() / 2);
+    std::ranges::nth_element(neighbours, middle);
+    return *middle;
+  }
+  return v;
+}
+
+[[nodiscard]] bool same_filter(io::CfaColor a, io::CfaColor b) noexcept {
+  const auto plain = [](io::CfaColor c) { return c == io::CfaColor::Green2 ? io::CfaColor::Green : c; };
+  return plain(a) == plain(b);
+}
+
+/// Tiles other than 2 x 2 (X-Trans): the neighbours are every photosite of
+/// the same colour in the 5 x 5 window (X-Trans greens touch each other, its
+/// reds and blues are 1-2 pixels apart).
+void remove_hot_pixels_tile(const BayerFrame& frame, core::Image<float, 1>& out, const HotPixelParams& params,
+                            const core::Region& region) {
+  const auto source = frame.mosaic.plane(0);
+  auto target = out.plane(0);
+  const std::size_t width = frame.mosaic.width();
+  const std::size_t height = frame.mosaic.height();
+  for (std::size_t y = region.y; y < region.bottom(); ++y) {
+    for (std::size_t x = region.x; x < region.right(); ++x) {
+      const io::CfaColor own = frame.cfa.at(y, x);
+      std::array<float, 24> neighbours{};
+      std::size_t count = 0;
+      const std::size_t y1 = std::min(y + 2, height - 1);
+      const std::size_t x1 = std::min(x + 2, width - 1);
+      for (std::size_t ny = y > 2 ? y - 2 : 0; ny <= y1; ++ny) {
+        for (std::size_t nx = x > 2 ? x - 2 : 0; nx <= x1; ++nx) {
+          if ((ny != y || nx != x) && same_filter(frame.cfa.at(ny, nx), own)) {
+            neighbours[count++] = source[ny, nx];
+          }
+        }
+      }
+      target[y, x] = unless_hot(source[y, x], std::span<float>{neighbours}.first(count), params);
+    }
+  }
+}
+
+}  // namespace
+
 void HotPixelStage::prepare(const Input& in, Output& out, const Params& /*params*/) const {
   if (const auto* bayer = std::get_if<BayerFrame>(&in)) {
     out = BayerFrame{.mosaic = core::Image<float, 1>(bayer->mosaic.width(), bayer->mosaic.height()), .cfa = bayer->cfa};
@@ -279,7 +334,12 @@ void HotPixelStage::process_region(const Input& in, Output& out, const Params& p
     return;
   }
 
-  const auto& mosaic = std::get<BayerFrame>(in).mosaic;
+  const auto& frame = std::get<BayerFrame>(in);
+  if (!frame.cfa.is_bayer()) {
+    remove_hot_pixels_tile(frame, std::get<BayerFrame>(out).mosaic, params, region);
+    return;
+  }
+  const auto& mosaic = frame.mosaic;
   const auto source = mosaic.plane(0);
   auto target = std::get<BayerFrame>(out).mosaic.plane(0);
   const std::size_t width = mosaic.width();
@@ -301,22 +361,7 @@ void HotPixelStage::process_region(const Input& in, Output& out, const Params& p
         }
         neighbours[count++] = source[static_cast<std::size_t>(ny), static_cast<std::size_t>(nx)];
       }
-      const float v = source[y, x];
-      if (count == 0) {
-        target[y, x] = v;
-        continue;
-      }
-      const auto used = std::span<float>{neighbours}.first(count);
-      const float brightest = *std::ranges::max_element(used);
-      // Hot: at least twice as bright as every same-colour neighbour and
-      // clearly above them. Real detail (edges, small highlights) almost
-      // always has a similar neighbour within 2 pixels.
-      if (v > 2.0F * brightest && v > brightest + params.threshold) {
-        std::ranges::nth_element(used, used.begin() + static_cast<std::ptrdiff_t>(count / 2));
-        target[y, x] = used[count / 2];
-      } else {
-        target[y, x] = v;
-      }
+      target[y, x] = unless_hot(source[y, x], std::span<float>{neighbours}.first(count), params);
     }
   }
 }

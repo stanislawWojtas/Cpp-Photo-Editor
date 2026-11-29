@@ -13,6 +13,9 @@
 #include <string>
 #include <variant>
 
+// Imports rawdev.io: after every other #include.
+#include "support/xtrans.hpp"
+
 import rawdev.core;
 import rawdev.io;
 import rawdev.pipeline;
@@ -85,6 +88,17 @@ TEST(BlackLevelStage, PerChannelBlackIsSubtractedPerColour) {
   }
 }
 
+TEST(BlackLevelStage, PerChannelBlackFollowsTheXTransTile) {
+  auto mosaic = uniform_bayer(rawdev::test::xtrans_pattern(), 13, 7, {600, 520, 700});  // not multiples of 6
+  auto params = levels(500, 4500);
+  params.black.per_channel = {100, 20, 200, 0};
+  pl::SensorFrame frame;
+  pl::BlackLevelStage{}.process(rawdev::io::SensorData{mosaic}, frame, params);
+  for (const float v : std::get<pl::BayerFrame>(frame).mosaic.data()) {
+    EXPECT_FLOAT_EQ(v, 0.0F);
+  }
+}
+
 TEST(BlackLevelStage, LinearRgbIsNormalisedPerPlane) {
   rawdev::io::LinearRgbData linear{.pixels = Image<std::uint16_t, 3>(2, 2, std::uint16_t{1000})};
   pl::SensorFrame frame;
@@ -112,6 +126,17 @@ TEST(WhiteBalance, GreyCardBecomesNeutral) {
   for (std::size_t i = 0; i < rgb.plane_size(); ++i) {
     EXPECT_FLOAT_EQ(rgb.plane_data(0)[i], rgb.plane_data(1)[i]);
     EXPECT_FLOAT_EQ(rgb.plane_data(2)[i], rgb.plane_data(1)[i]);
+  }
+}
+
+TEST(WhiteBalance, MultipliesEveryXTransPhotositeByItsColour) {
+  // Grey card on an X-Trans sensor: after white balance every photosite is equal.
+  auto mosaic = uniform_bayer(rawdev::test::xtrans_pattern(), 12, 12, {1000, 2000, 1250});
+  pl::SensorFrame frame;
+  pl::BlackLevelStage{}.process(rawdev::io::SensorData{mosaic}, frame, levels(0, 4000));
+  pl::WhiteBalanceStage{}.process(frame, frame, {.multipliers = {2.0F, 1.0F, 1.6F}});
+  for (const float v : std::get<pl::BayerFrame>(frame).mosaic.data()) {
+    EXPECT_FLOAT_EQ(v, 0.5F);
   }
 }
 
@@ -143,8 +168,60 @@ TEST_P(UniformBayerTest, DemosaicGivesTheSameColourEverywhere) {
   }
 }
 
-INSTANTIATE_TEST_SUITE_P(Layouts, UniformBayerTest, ::testing::Values(rggb, bggr, grbg, gbrg),
-                         [](const auto& test) { return test.param.name() + std::to_string(test.index); });
+INSTANTIATE_TEST_SUITE_P(Layouts, UniformBayerTest,
+                         ::testing::Values(rggb, bggr, grbg, gbrg, rawdev::test::xtrans_pattern()),
+                         [](const auto& test) {
+                           std::string name = test.param.name();
+                           std::ranges::replace(name, '-', '_');  // "X-Trans": test names allow no '-'
+                           return name + std::to_string(test.index);
+                         });
+
+TEST(XTransDemosaic, EveryThreeByThreeWindowHoldsAllColours) {
+  // The property the demosaicing relies on: then the 3 x 3 rule is enough
+  // everywhere except at the image border.
+  const auto cfa = rawdev::test::xtrans_pattern();
+  for (std::size_t y = 6; y < 12; ++y) {
+    for (std::size_t x = 6; x < 12; ++x) {
+      std::array<int, 3> count{};
+      for (std::size_t ny = y - 1; ny <= y + 1; ++ny) {
+        for (std::size_t nx = x - 1; nx <= x + 1; ++nx) {
+          ++count[channel(cfa.at(ny, nx))];
+        }
+      }
+      EXPECT_TRUE(count[0] > 0 && count[1] > 0 && count[2] > 0) << y << ", " << x;
+    }
+  }
+}
+
+TEST(XTransDemosaic, AveragesTheSameColourNeighbours) {
+  // Photosite value = 100 * row + column, so every mean is easy to check.
+  const auto cfa = rawdev::test::xtrans_pattern();
+  rawdev::io::BayerData mosaic{.mosaic = Image<std::uint16_t, 1>(12, 12), .cfa = cfa};
+  auto plane = mosaic.mosaic.plane(0);
+  for (std::size_t y = 0; y < 12; ++y) {
+    for (std::size_t x = 0; x < 12; ++x) {
+      plane[y, x] = static_cast<std::uint16_t>((100 * y) + x);
+    }
+  }
+  pl::SensorFrame frame;
+  pl::BlackLevelStage{}.process(rawdev::io::SensorData{mosaic}, frame, levels(0, 2000));
+  pl::RgbImage rgb;
+  pl::BilinearDemosaicStage{}.process(frame, rgb, {});
+  const auto value = [](std::size_t y, std::size_t x) { return static_cast<float>((100 * y) + x) / 2000.0F; };
+
+  // Inside: (7, 7) is green (tile position 1, 1); its 3 x 3 window has red at
+  // (6, 8) diagonal and (8, 7) direct, blue at (7, 8) direct and (8, 6)
+  // diagonal. Direct neighbours count twice, diagonal ones once (as dcraw).
+  ASSERT_EQ(cfa.at(7, 7), rawdev::io::CfaColor::Green);
+  EXPECT_FLOAT_EQ((rgb.plane(1)[7, 7]), value(7, 7));  // measured value kept
+  EXPECT_FLOAT_EQ((rgb.plane(0)[7, 7]), (value(6, 8) + (2.0F * value(8, 7))) / 3.0F);
+  EXPECT_FLOAT_EQ((rgb.plane(2)[7, 7]), ((2.0F * value(7, 8)) + value(8, 6)) / 3.0F);
+
+  // Corner: the cut 3 x 3 window at (0, 0) is all green, so red and blue come
+  // from the 5 x 5 window: red at (0, 2), (2, 1); blue at (1, 2), (2, 0).
+  EXPECT_FLOAT_EQ((rgb.plane(0)[0, 0]), (value(0, 2) + value(2, 1)) / 2.0F);
+  EXPECT_FLOAT_EQ((rgb.plane(2)[0, 0]), (value(1, 2) + value(2, 0)) / 2.0F);
+}
 
 TEST(BilinearDemosaic, KeepsMeasuredValuesAndAveragesNeighbours) {
   // RGGB, one bright red photosite in the middle of a dark mosaic.

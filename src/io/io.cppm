@@ -90,15 +90,24 @@ enum class CfaColor : std::uint8_t {
   Green2 = 3,
 };
 
-/// 2x2 Bayer tile, row-major, anchored at the top-left pixel of the active area.
+/// Largest repeating tile of a colour filter array: 6 x 6 (Fujifilm X-Trans).
+inline constexpr std::size_t max_cfa_period = 6;
+
+/// The repeating colour filter tile, period x period, row-major, anchored at
+/// the top-left pixel of the active area: 2 x 2 for Bayer, 6 x 6 for
+/// Fujifilm X-Trans. `CfaPattern{{R, G, G2, B}}` is a 2 x 2 Bayer tile.
 struct CfaPattern {
-  std::array<CfaColor, 4> colors{};
+  std::array<CfaColor, max_cfa_period * max_cfa_period> colors{};
+  std::size_t period = 2;
 
   [[nodiscard]] constexpr CfaColor at(std::size_t row, std::size_t col) const noexcept {
-    return colors[((row % 2) * 2) + (col % 2)];
+    return colors[((row % period) * period) + (col % period)];
   }
 
-  /// Pattern name such as "RGGB" (second green written as G).
+  [[nodiscard]] constexpr bool is_bayer() const noexcept { return period == 2; }
+
+  /// "RGGB" and the like for Bayer (second green written as G), "X-Trans"
+  /// for a 6 x 6 tile.
   [[nodiscard]] std::string name() const;
 
   friend constexpr bool operator==(const CfaPattern&, const CfaPattern&) = default;

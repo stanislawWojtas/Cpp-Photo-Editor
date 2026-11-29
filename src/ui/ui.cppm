@@ -241,8 +241,9 @@ struct ScreenRect {
 /// same aspect as the image) takes one screen pixel: "100 %". At least 1.
 [[nodiscard]] double actual_pixels_zoom(const ViewArea& area, double photo_width) noexcept;
 
-/// Small image for the live preview: the Bayer mosaic is binned 2x2 into
-/// one RGB pixel per CFA tile (no demosaicing needed), then box-averaged
+/// Small image for the live preview: the mosaic is binned into one RGB pixel
+/// per 2x2 Bayer tile or per 3x3 block of the X-Trans tile (each holds every
+/// colour, so no demosaicing is needed), then box-averaged
 /// until the longer side is at most max_side. Linear RGB data (ProRAW) is
 /// only box-averaged. The metadata (levels, white balance, matrix,
 /// orientation) stays valid for the result.

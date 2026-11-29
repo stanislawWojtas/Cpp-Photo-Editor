@@ -416,7 +416,9 @@ void draw_help(App& app) {
   }
   ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_FirstUseEver);
   if (ImGui::Begin("Help", &app.show_help)) {
-    ImGui::TextWrapped("RawDev develops RAW photos (CR2, CR3, NEF, ARW, RW2, ORF, DNG incl. Apple ProRAW).");
+    ImGui::TextWrapped(
+        "RawDev develops RAW photos (CR2, CR3, NEF, ARW, RW2, ORF, RAF incl. Fujifilm X-Trans, DNG incl. Apple "
+        "ProRAW).");
     ImGui::Separator();
     ImGui::TextWrapped(
         "Open: Browse..., File > Open or Ctrl+O shows the system file window; you can also type the path "

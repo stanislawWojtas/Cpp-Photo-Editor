@@ -449,21 +449,26 @@ namespace {
   return out;
 }
 
-/// One RGB pixel per 2x2 CFA tile: R, mean of the two greens, B.
+/// One RGB pixel per block of the mosaic that holds every colour: the 2x2
+/// Bayer tile (R, mean of the two greens, B) or an aligned 3x3 block of the
+/// X-Trans tile (mean of its 2 reds, 5 greens, 2 blues).
 [[nodiscard]] core::Image<std::uint16_t, 3> bin_bayer(const io::BayerData& bayer) {
-  const std::size_t width = bayer.mosaic.width() / 2;
-  const std::size_t height = bayer.mosaic.height() / 2;
+  const std::size_t block = bayer.cfa.is_bayer() ? 2 : 3;
+  const std::size_t width = bayer.mosaic.width() / block;
+  const std::size_t height = bayer.mosaic.height() / block;
   core::Image<std::uint16_t, 3> out(width, height);
   const auto mosaic = bayer.mosaic.plane(0);
   for (std::size_t y = 0; y < height; ++y) {
     for (std::size_t x = 0; x < width; ++x) {
       std::array<std::uint32_t, 3> sum{};
       std::array<std::uint32_t, 3> count{};
-      for (std::size_t dy = 0; dy < 2; ++dy) {
-        for (std::size_t dx = 0; dx < 2; ++dx) {
-          const auto color = bayer.cfa.at(dy, dx);
+      for (std::size_t dy = 0; dy < block; ++dy) {
+        for (std::size_t dx = 0; dx < block; ++dx) {
+          const std::size_t row = (block * y) + dy;
+          const std::size_t col = (block * x) + dx;
+          const auto color = bayer.cfa.at(row, col);
           const std::size_t c = color == io::CfaColor::Green2 ? 1 : static_cast<std::size_t>(color);
-          sum[c] += mosaic[(2 * y) + dy, (2 * x) + dx];
+          sum[c] += mosaic[row, col];
           ++count[c];
         }
       }

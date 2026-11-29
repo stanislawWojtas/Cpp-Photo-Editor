@@ -54,18 +54,22 @@ void normalise_bayer(const io::BayerData& bayer, BayerFrame& frame, const BlackL
   const auto in = bayer.mosaic.plane(0);
   auto out = frame.mosaic.plane(0);
 
-  // Without a repeating pattern the black level only depends on the 2x2 CFA
-  // position, so it is looked up once instead of per pixel.
-  std::array<float, 4> tile_black{};
-  for (std::size_t i = 0; i < 4; ++i) {
-    tile_black[i] = static_cast<float>(params.black.at(i / 2, i % 2, bayer.cfa.at(i / 2, i % 2)));
+  // Without a repeating pattern the black level only depends on the position
+  // in the CFA tile (2 x 2 Bayer, 6 x 6 X-Trans), so it is looked up once
+  // per tile position instead of per pixel.
+  const std::size_t period = bayer.cfa.period;
+  std::array<float, io::max_cfa_period * io::max_cfa_period> tile_black{};
+  for (std::size_t i = 0; i < period * period; ++i) {
+    const std::size_t row = i / period;
+    const std::size_t col = i % period;
+    tile_black[i] = static_cast<float>(params.black.at(row, col, bayer.cfa.at(row, col)));
   }
   const bool has_pattern = !params.black.pattern.empty();
 
   for (std::size_t y = region.y; y < region.bottom(); ++y) {
     for (std::size_t x = region.x; x < region.right(); ++x) {
       const float black = has_pattern ? static_cast<float>(params.black.at(y, x, bayer.cfa.at(y, x)))
-                                      : tile_black[((y % 2) * 2) + (x % 2)];
+                                      : tile_black[((y % period) * period) + (x % period)];
       out[y, x] = std::max(0.0F, (static_cast<float>(in[y, x]) - black) * scale);
     }
   }
@@ -202,12 +206,15 @@ void WhiteBalanceStage::process(const Input& in, Output& out, const Params& para
   }
   const auto& m = params.multipliers;
   if (auto* bayer = std::get_if<BayerFrame>(&out)) {
-    const std::array<float, 4> tile{m[channel_of(bayer->cfa.at(0, 0))], m[channel_of(bayer->cfa.at(0, 1))],
-                                    m[channel_of(bayer->cfa.at(1, 0))], m[channel_of(bayer->cfa.at(1, 1))]};
+    const std::size_t period = bayer->cfa.period;
+    std::array<float, io::max_cfa_period * io::max_cfa_period> tile{};
+    for (std::size_t i = 0; i < period * period; ++i) {
+      tile[i] = m[channel_of(bayer->cfa.at(i / period, i % period))];
+    }
     auto plane = bayer->mosaic.plane(0);
     for (std::size_t y = 0; y < bayer->mosaic.height(); ++y) {
       for (std::size_t x = 0; x < bayer->mosaic.width(); ++x) {
-        plane[y, x] = std::min(1.0F, plane[y, x] * tile[((y % 2) * 2) + (x % 2)]);
+        plane[y, x] = std::min(1.0F, plane[y, x] * tile[((y % period) * period) + (x % period)]);
       }
     }
     return;
@@ -223,6 +230,70 @@ void WhiteBalanceStage::process(const Input& in, Output& out, const Params& para
 // ---------------------------------------------------------------------------
 // Bilinear demosaicing
 // ---------------------------------------------------------------------------
+
+namespace {
+
+/// Demosaicing of a tile other than 2 x 2 (Fujifilm X-Trans, 6 x 6): a
+/// missing colour is the mean of the 3 x 3 neighbours that carry it, the
+/// direct ones counted twice and the diagonal ones once, as dcraw's bilinear
+/// interpolation does (on Bayer all same-colour neighbours of a site are of
+/// one kind, so there it is the plain mean of the Bayer path). Every 3 x 3
+/// window of the X-Trans tile holds red, green and blue, so only a window cut
+/// by the image border can miss a colour; that colour then comes from the
+/// 5 x 5 window, every photosite counted once.
+void demosaic_tile(const BayerFrame& frame, RgbImage& out, const core::Region& region) {
+  const std::size_t width = frame.mosaic.width();
+  const std::size_t height = frame.mosaic.height();
+  const std::size_t period = frame.cfa.period;
+  const auto mosaic = frame.mosaic.plane(0);
+  std::array<std::size_t, io::max_cfa_period * io::max_cfa_period> channel{};
+  for (std::size_t i = 0; i < period * period; ++i) {
+    channel[i] = channel_of(frame.cfa.at(i / period, i % period));
+  }
+  const auto channel_at = [&](std::size_t y, std::size_t x) { return channel[((y % period) * period) + (x % period)]; };
+  std::array<RgbImage::PlaneView, 3> planes{out.plane(0), out.plane(1), out.plane(2)};
+
+  for (std::size_t y = region.y; y < region.bottom(); ++y) {
+    for (std::size_t x = region.x; x < region.right(); ++x) {
+      std::array<float, 3> sum{};
+      std::array<float, 3> weight{};
+      // Weighted sums of every colour in the window of `reach` pixels around
+      // (y, x), clipped at the image border.
+      const auto gather = [&](std::size_t reach) {
+        sum = {};
+        weight = {};
+        const std::size_t y0 = y > reach ? y - reach : 0;
+        const std::size_t x0 = x > reach ? x - reach : 0;
+        const std::size_t y1 = std::min(y + reach, height - 1);
+        const std::size_t x1 = std::min(x + reach, width - 1);
+        for (std::size_t ny = y0; ny <= y1; ++ny) {
+          for (std::size_t nx = x0; nx <= x1; ++nx) {
+            const std::size_t c = channel_at(ny, nx);
+            const float w = reach == 1 && (ny == y || nx == x) ? 2.0F : 1.0F;
+            sum[c] += w * mosaic[ny, nx];
+            weight[c] += w;
+          }
+        }
+      };
+      gather(1);
+      if (weight[0] == 0.0F || weight[1] == 0.0F || weight[2] == 0.0F) {
+        gather(2);  // border: a colour is missing from the cut 3 x 3 window
+      }
+      const std::size_t own = channel_at(y, x);
+      for (std::size_t c = 0; c < 3; ++c) {
+        float value = 0.0F;
+        if (c == own) {
+          value = mosaic[y, x];
+        } else if (weight[c] > 0.0F) {
+          value = sum[c] / weight[c];
+        }
+        planes[c][y, x] = value;
+      }
+    }
+  }
+}
+
+}  // namespace
 
 void BilinearDemosaicStage::prepare(const Input& in, Output& out, const Params& /*params*/) const {
   if (const auto* rgb = std::get_if<RgbImage>(&in)) {
@@ -258,6 +329,10 @@ void BilinearDemosaicStage::process_region(const Input& in, Output& out, const P
   }
 
   const auto& bayer = std::get<BayerFrame>(in);
+  if (!bayer.cfa.is_bayer()) {
+    demosaic_tile(bayer, out, region);
+    return;
+  }
   const std::size_t width = bayer.mosaic.width();
   const std::size_t height = bayer.mosaic.height();
   const auto mosaic = bayer.mosaic.plane(0);
