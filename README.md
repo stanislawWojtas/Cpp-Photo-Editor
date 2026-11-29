@@ -11,14 +11,16 @@ kafelkach. Program ma okno z podglądem na żywo (Dear ImGui) i tryb wsadowy w w
 
 ## Funkcje
 
-* Wczytywanie RAW z większości aparatów (CR2, CR3, NEF, ARW, RW2, ORF, DNG, także Apple ProRAW) z czytelnymi błędami
-  dla brakujących, uszkodzonych i nieobsługiwanych plików (X-Trans, DNG z JPEG XL).
-* Potok napisany ręcznie: czerń, usuwanie gorących pikseli, demozaikowanie bilinearne, balans bieli (z aparatu,
+* Wczytywanie RAW z większości aparatów (CR2, CR3, NEF, ARW, RW2, ORF, RAF z matrycą Fujifilm X-Trans, DNG, także
+  Apple ProRAW) z czytelnymi błędami dla brakujących, uszkodzonych i nieobsługiwanych plików (Foveon, DNG z JPEG XL).
+* Potok napisany ręcznie: czerń, usuwanie gorących pikseli, demozaikowanie dwuliniowe (mozaika Bayera 2×2 i Fujifilm
+  X-Trans 6×6), balans bieli (z aparatu,
   temperatura/odcień, ręczny), macierz koloru kamera → XYZ → Rec.2020 → sRGB, odzyskiwanie przepalonych świateł,
   ekspozycja, kontrast, cienie/światła (monotoniczny spline), nasycenie, filtr bilateralny, unsharp mask, gamma sRGB
   z tablicy liczonej w czasie kompilacji, orientacja z aparatu, obrót o 90°, prostowanie o dowolny kąt (interpolacja
   dwuliniowa, bez pustych rogów) i kadrowanie.
-* Zgodność z wzorcem: wynik bez dodatkowych korekt różni się od `dcraw_process` z LibRaw o 70–84 dB PSNR.
+* Zgodność z wzorcem: wynik bez dodatkowych korekt różni się od `dcraw_process` z LibRaw o 66–84 dB PSNR (66 dB to
+  X-Trans, reszta to aparaty z mozaiką Bayera).
 * Silnik: kafelki 256×256 na puli wątków, anulowanie przestarzałego renderu, pamięć podręczna etapów (Boost.Signals2),
   pomiar czasu etapów.
 * Okno: podgląd na żywo z licznikiem ms, histogram RGB, auto-ekspozycja, cofanie/ponawianie (Ctrl+Z / Ctrl+Y),

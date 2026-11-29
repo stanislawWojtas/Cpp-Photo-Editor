@@ -56,7 +56,7 @@ int print_raw_info(const std::filesystem::path& path) {
             << " x " << meta.size.raw_height << ")\n"
             << "data        : ";
   if (const auto* bayer = std::get_if<rawdev::io::BayerData>(&image->data)) {
-    std::cout << "Bayer " << bayer->cfa.name() << '\n';
+    std::cout << (bayer->cfa.is_bayer() ? "Bayer " : "colour filter mosaic ") << bayer->cfa.name() << '\n';
   } else {
     std::cout << "linear RGB (already demosaiced, e.g. Apple ProRAW)\n";
   }
