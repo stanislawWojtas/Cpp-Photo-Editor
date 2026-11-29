@@ -9,6 +9,9 @@ module;
 #include <cstddef>
 #include <numbers>
 #include <optional>
+// MSVC needs std::variant's operator== declared in this unit, or the
+// defaulted DevelopSettings == (white_balance is a variant) is deleted here.
+#include <variant>
 
 module rawdev.pipeline;
 
