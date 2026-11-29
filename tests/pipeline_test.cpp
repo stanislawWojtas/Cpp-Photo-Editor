@@ -13,6 +13,9 @@
 #include <string>
 #include <variant>
 
+// Imports rawdev.io: after every other #include.
+#include "support/xtrans.hpp"
+
 import rawdev.core;
 import rawdev.io;
 import rawdev.pipeline;
@@ -85,6 +88,17 @@ TEST(BlackLevelStage, PerChannelBlackIsSubtractedPerColour) {
   }
 }
 
+TEST(BlackLevelStage, PerChannelBlackFollowsTheXTransTile) {
+  auto mosaic = uniform_bayer(rawdev::test::xtrans_pattern(), 13, 7, {600, 520, 700});  // not multiples of 6
+  auto params = levels(500, 4500);
+  params.black.per_channel = {100, 20, 200, 0};
+  pl::SensorFrame frame;
+  pl::BlackLevelStage{}.process(rawdev::io::SensorData{mosaic}, frame, params);
+  for (const float v : std::get<pl::BayerFrame>(frame).mosaic.data()) {
+    EXPECT_FLOAT_EQ(v, 0.0F);
+  }
+}
+
 TEST(BlackLevelStage, LinearRgbIsNormalisedPerPlane) {
   rawdev::io::LinearRgbData linear{.pixels = Image<std::uint16_t, 3>(2, 2, std::uint16_t{1000})};
   pl::SensorFrame frame;
@@ -112,6 +126,17 @@ TEST(WhiteBalance, GreyCardBecomesNeutral) {
   for (std::size_t i = 0; i < rgb.plane_size(); ++i) {
     EXPECT_FLOAT_EQ(rgb.plane_data(0)[i], rgb.plane_data(1)[i]);
     EXPECT_FLOAT_EQ(rgb.plane_data(2)[i], rgb.plane_data(1)[i]);
+  }
+}
+
+TEST(WhiteBalance, MultipliesEveryXTransPhotositeByItsColour) {
+  // Grey card on an X-Trans sensor: after white balance every photosite is equal.
+  auto mosaic = uniform_bayer(rawdev::test::xtrans_pattern(), 12, 12, {1000, 2000, 1250});
+  pl::SensorFrame frame;
+  pl::BlackLevelStage{}.process(rawdev::io::SensorData{mosaic}, frame, levels(0, 4000));
+  pl::WhiteBalanceStage{}.process(frame, frame, {.multipliers = {2.0F, 1.0F, 1.6F}});
+  for (const float v : std::get<pl::BayerFrame>(frame).mosaic.data()) {
+    EXPECT_FLOAT_EQ(v, 0.5F);
   }
 }
 

@@ -54,18 +54,22 @@ void normalise_bayer(const io::BayerData& bayer, BayerFrame& frame, const BlackL
   const auto in = bayer.mosaic.plane(0);
   auto out = frame.mosaic.plane(0);
 
-  // Without a repeating pattern the black level only depends on the 2x2 CFA
-  // position, so it is looked up once instead of per pixel.
-  std::array<float, 4> tile_black{};
-  for (std::size_t i = 0; i < 4; ++i) {
-    tile_black[i] = static_cast<float>(params.black.at(i / 2, i % 2, bayer.cfa.at(i / 2, i % 2)));
+  // Without a repeating pattern the black level only depends on the position
+  // in the CFA tile (2 x 2 Bayer, 6 x 6 X-Trans), so it is looked up once
+  // per tile position instead of per pixel.
+  const std::size_t period = bayer.cfa.period;
+  std::array<float, io::max_cfa_period * io::max_cfa_period> tile_black{};
+  for (std::size_t i = 0; i < period * period; ++i) {
+    const std::size_t row = i / period;
+    const std::size_t col = i % period;
+    tile_black[i] = static_cast<float>(params.black.at(row, col, bayer.cfa.at(row, col)));
   }
   const bool has_pattern = !params.black.pattern.empty();
 
   for (std::size_t y = region.y; y < region.bottom(); ++y) {
     for (std::size_t x = region.x; x < region.right(); ++x) {
       const float black = has_pattern ? static_cast<float>(params.black.at(y, x, bayer.cfa.at(y, x)))
-                                      : tile_black[((y % 2) * 2) + (x % 2)];
+                                      : tile_black[((y % period) * period) + (x % period)];
       out[y, x] = std::max(0.0F, (static_cast<float>(in[y, x]) - black) * scale);
     }
   }
@@ -202,12 +206,15 @@ void WhiteBalanceStage::process(const Input& in, Output& out, const Params& para
   }
   const auto& m = params.multipliers;
   if (auto* bayer = std::get_if<BayerFrame>(&out)) {
-    const std::array<float, 4> tile{m[channel_of(bayer->cfa.at(0, 0))], m[channel_of(bayer->cfa.at(0, 1))],
-                                    m[channel_of(bayer->cfa.at(1, 0))], m[channel_of(bayer->cfa.at(1, 1))]};
+    const std::size_t period = bayer->cfa.period;
+    std::array<float, io::max_cfa_period * io::max_cfa_period> tile{};
+    for (std::size_t i = 0; i < period * period; ++i) {
+      tile[i] = m[channel_of(bayer->cfa.at(i / period, i % period))];
+    }
     auto plane = bayer->mosaic.plane(0);
     for (std::size_t y = 0; y < bayer->mosaic.height(); ++y) {
       for (std::size_t x = 0; x < bayer->mosaic.width(); ++x) {
-        plane[y, x] = std::min(1.0F, plane[y, x] * tile[((y % 2) * 2) + (x % 2)]);
+        plane[y, x] = std::min(1.0F, plane[y, x] * tile[((y % period) * period) + (x % period)]);
       }
     }
     return;
