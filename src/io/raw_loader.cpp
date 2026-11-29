@@ -336,14 +336,16 @@ template <std::size_t Channels, std::size_t Stride>
     if (!mosaic) {
       return std::unexpected(std::move(mosaic.error()));
     }
-    CfaPattern cfa;
-    for (std::size_t row = 0; row < 2; ++row) {
-      for (std::size_t col = 0; col < 2; ++col) {
+    // LibRaw reports the colour of every photosite of the active area; the
+    // tile repeats every 2 pixels for Bayer and every 6 for X-Trans.
+    CfaPattern cfa{.period = raw.imgdata.idata.filters == filters_xtrans ? max_cfa_period : 2};
+    for (std::size_t row = 0; row < cfa.period; ++row) {
+      for (std::size_t col = 0; col < cfa.period; ++col) {
         const int index = raw.COLOR(static_cast<int>(row), static_cast<int>(col));
         if (index < 0 || index > 3) {
           return fail(LoadErrorCode::UnsupportedSensor, name, "unknown colour filter layout");
         }
-        cfa.colors[(row * 2) + col] = static_cast<CfaColor>(index);
+        cfa.colors[(row * cfa.period) + col] = static_cast<CfaColor>(index);
       }
     }
     return BayerData{.mosaic = std::move(*mosaic), .cfa = cfa};
@@ -369,8 +371,11 @@ template <std::size_t Channels, std::size_t Stride>
 }  // namespace
 
 std::string CfaPattern::name() const {
+  if (!is_bayer()) {
+    return "X-Trans";
+  }
   std::string text;
-  for (const CfaColor c : colors) {
+  for (const CfaColor c : std::span{colors}.first(4)) {
     switch (c) {
       case CfaColor::Red:
         text += 'R';

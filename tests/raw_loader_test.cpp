@@ -26,6 +26,9 @@
 #include "support/tiff_builder.hpp"
 #include <libraw/libraw.h>
 
+// Imports rawdev.io: after every other #include.
+#include "support/xtrans.hpp"
+
 import rawdev.core;
 import rawdev.io;
 
@@ -199,6 +202,23 @@ TEST(LoadRaw, ErrorCodesHaveReadableNames) {
                           LoadErrorCode::CorruptFile, LoadErrorCode::OutOfMemory}) {
     EXPECT_NE(rawdev::io::to_string(code), "unknown error");
   }
+}
+
+TEST(CfaPattern, BayerTileRepeatsEveryTwoAndXTransEverySixPixels) {
+  using rawdev::io::CfaColor;
+  const rawdev::io::CfaPattern rggb{{CfaColor::Red, CfaColor::Green, CfaColor::Green2, CfaColor::Blue}};
+  EXPECT_TRUE(rggb.is_bayer());
+  EXPECT_EQ(rggb.at(2, 3), CfaColor::Green);  // same as (0, 1)
+  EXPECT_EQ(rggb.at(5, 5), CfaColor::Blue);
+  EXPECT_EQ(rggb.name(), "RGGB");
+
+  const auto xtrans = rawdev::test::xtrans_pattern();
+  EXPECT_FALSE(xtrans.is_bayer());
+  EXPECT_EQ(xtrans.name(), "X-Trans");
+  EXPECT_EQ(xtrans.at(0, 2), CfaColor::Red);
+  EXPECT_EQ(xtrans.at(6, 8), CfaColor::Red);  // the 6 x 6 tile repeats
+  EXPECT_EQ(xtrans.at(5, 1), CfaColor::Blue);
+  EXPECT_EQ(xtrans.at(11, 7), CfaColor::Blue);
 }
 
 TEST(LoadRaw, ReportsLibRawVersion) {
