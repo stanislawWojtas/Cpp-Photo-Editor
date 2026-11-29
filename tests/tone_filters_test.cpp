@@ -10,6 +10,9 @@
 #include <cstdint>
 #include <variant>
 
+// Imports rawdev.io: after every other #include.
+#include "support/xtrans.hpp"
+
 import rawdev.core;
 import rawdev.io;
 import rawdev.pipeline;
@@ -119,6 +122,20 @@ TEST(HotPixel, IsReplacedByTheMedianOfItsNeighbours) {
   pl::HotPixelStage{}.process(in, out, {});
   const auto plane = std::get<pl::BayerFrame>(out).mosaic.plane(0);
   EXPECT_FLOAT_EQ((plane[6, 6]), 0.2F);
+  EXPECT_FLOAT_EQ((plane[2, 3]), 0.25F);
+}
+
+TEST(HotPixel, XTransUsesTheSameColourNeighboursOfItsTile) {
+  pl::BayerFrame frame{.mosaic = rawdev::core::Image<float, 1>(12, 12, 0.2F), .cfa = rawdev::test::xtrans_pattern()};
+  frame.mosaic.plane(0)[6, 6] = 1.0F;   // hot green (tile position 0, 0)
+  frame.mosaic.plane(0)[6, 8] = 0.9F;   // hot red (tile position 0, 2)
+  frame.mosaic.plane(0)[2, 3] = 0.25F;  // ordinary variation stays
+  const pl::SensorFrame in = frame;
+  pl::SensorFrame out;
+  pl::HotPixelStage{}.process(in, out, {});
+  const auto plane = std::get<pl::BayerFrame>(out).mosaic.plane(0);
+  EXPECT_FLOAT_EQ((plane[6, 6]), 0.2F);
+  EXPECT_FLOAT_EQ((plane[6, 8]), 0.2F);
   EXPECT_FLOAT_EQ((plane[2, 3]), 0.25F);
 }
 
