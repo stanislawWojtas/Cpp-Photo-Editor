@@ -363,13 +363,35 @@ TEST(LoadRawSamples, AppleProRawIsDetectedAsLinearRgb) {
   }
 }
 
-TEST(LoadRawSamples, XTransIsUnsupportedSensor) {
+TEST(LoadRawSamples, XTransLoadsWithItsSixBySixTile) {
   const auto path = rawdev::test::sample("fujifilm_x-s10_xtrans.raf");
   RAWDEV_REQUIRE_SAMPLE(path);
   const auto image = rawdev::io::load_raw(path);
-  ASSERT_FALSE(image.has_value());
-  EXPECT_EQ(image.error().code, LoadErrorCode::UnsupportedSensor) << image.error().message;
-  EXPECT_NE(image.error().message.find("X-Trans"), std::string::npos) << image.error().message;
+  ASSERT_TRUE(image.has_value()) << image.error().message;
+  ASSERT_TRUE(image->is_bayer());  // a colour filter mosaic, not linear RGB
+  const auto& mosaic = std::get<rawdev::io::BayerData>(image->data);
+  EXPECT_EQ(mosaic.cfa.period, 6U);
+  EXPECT_EQ(mosaic.cfa.name(), "X-Trans");
+  EXPECT_EQ(mosaic.mosaic.width(), image->metadata.size.width);
+
+  // The tile matches LibRaw's colour of every photosite of the active area.
+  LibRaw reference;
+  ASSERT_EQ(reference.open_file(path.string().c_str()), LIBRAW_SUCCESS);
+  for (int row = 0; row < 12; ++row) {
+    for (int col = 0; col < 12; ++col) {
+      EXPECT_EQ(static_cast<int>(mosaic.cfa.at(static_cast<std::size_t>(row), static_cast<std::size_t>(col))),
+                reference.COLOR(row, col))
+          << row << ", " << col;
+    }
+  }
+  // X-Trans: every aligned 3 x 3 block holds 2 red, 5 green and 2 blue.
+  for (std::size_t block = 0; block < 4; ++block) {
+    std::array<int, 3> count{};
+    for (std::size_t i = 0; i < 9; ++i) {
+      ++count[static_cast<std::size_t>(mosaic.cfa.at((3 * (block / 2)) + (i / 3), (3 * (block % 2)) + (i % 3)))];
+    }
+    EXPECT_EQ(count, (std::array<int, 3>{2, 5, 2})) << "block " << block;
+  }
 }
 
 class TruncatedSampleTest : public ::testing::TestWithParam<const char*> {};
@@ -389,7 +411,7 @@ TEST_P(TruncatedSampleTest, TruncatedFileIsCorrupt) {
 
 INSTANTIATE_TEST_SUITE_P(Cameras, TruncatedSampleTest,
                          ::testing::Values("panasonic_dmc-lx7.rw2", "canon_eos_r6.cr3", "sony_ilce-7s.arw",
-                                           "apple_iphone_xs_bayer.dng", "nikon_d3000.nef"),
+                                           "apple_iphone_xs_bayer.dng", "nikon_d3000.nef", "fujifilm_x-s10_xtrans.raf"),
                          [](const auto& test) { return test_name(test.param); });
 
 // A valid file whose sensor data is the very last thing in it must load:

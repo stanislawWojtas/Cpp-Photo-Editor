@@ -45,6 +45,12 @@ constexpr unsigned filters_xtrans = 9;
 /// than what is left.
 constexpr std::int64_t overread_tolerance = 64 * 1024;
 
+/// Bytes the declared sensor data may reach past the end of the file. Some
+/// formats round the declared size up (the Fujifilm X-S10's compressed RAF
+/// declares 16 bytes more than the file holds, and its decoder reads nothing
+/// past the end); a truncated file misses far more than this.
+constexpr std::int64_t declared_size_slack = 1024;
+
 /// LibRaw's in-memory stream that counts how many bytes decoders asked for
 /// beyond the end of the data. Many decoders ignore short reads and would
 /// silently fill the rest of a truncated image with garbage.
@@ -97,7 +103,7 @@ class RawDecoder final : public LibRaw {
   // Either the declared sensor data does not fit in the file, or decoders ran
   // well past the end (formats that do not declare the data size). A small
   // overread is normal prefetching and not an error.
-  if (const auto end = raw.raw_data_end(); end && *end > static_cast<std::int64_t>(file_size)) {
+  if (const auto end = raw.raw_data_end(); end && *end > static_cast<std::int64_t>(file_size) + declared_size_slack) {
     return true;
   }
   return stream.overread() > overread_tolerance;
@@ -274,9 +280,6 @@ template <std::size_t Rows>
 /// Rejects sensor layouts the pipeline does not handle; called after open_buffer().
 [[nodiscard]] std::optional<std::unexpected<LoadError>> check_supported(LibRaw& raw, std::string_view name) {
   const auto& idata = raw.imgdata.idata;
-  if (idata.filters == filters_xtrans) {
-    return fail(LoadErrorCode::UnsupportedSensor, name, "Fujifilm X-Trans sensors are not supported");
-  }
   if (idata.is_foveon != 0) {
     return fail(LoadErrorCode::UnsupportedSensor, name, "Sigma Foveon sensors are not supported");
   }
