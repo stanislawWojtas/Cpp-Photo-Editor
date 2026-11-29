@@ -258,6 +258,33 @@ Ograniczenia kompilatorów, platform i bibliotek oraz przyjęte obejścia (m.in.
 `std::expected`, tolerancja 64 KiB przy wykrywaniu obciętych plików RAW): [docs/OGRANICZENIA.md](docs/OGRANICZENIA.md).
 Scenariusz prezentacji: [docs/DEMO.md](docs/DEMO.md).
 
+## Autorzy i podział prac
+
+Projekt zrobiliśmy we dwóch. Każdy odpowiadał za swoją część programu, razem z jej testami i dokumentacją.
+
+**Stanisław Wojtas: rdzeń programu i obróbka obrazu**
+
+* Architektura: moduły C++20, koncepty `PipelineStage` i `TileableStage`, budowanie (CMake, vcpkg, presety) i CI
+  na Windows, Linux i macOS, z obejściami ograniczeń kompilatorów opisanymi w
+  [docs/OGRANICZENIA.md](docs/OGRANICZENIA.md).
+* Wczytywanie RAW przez LibRaw z czytelnymi błędami oraz eksport JPEG, PNG i TIFF z profilem ICC.
+* Potok obróbki: czerń, gorące piksele, demozaikowanie Bayera, balans bieli, kolor, ekspozycja, odzyskiwanie świateł,
+  krzywa tonalna, nasycenie, odszumianie i wyostrzanie, z testem zgodności z `dcraw_process`.
+* Silnik renderu: kafelki, pula wątków, anulowanie, pamięć podręczna etapów, profiler.
+* Wiersz poleceń i tryb wsadowy, zapis ustawień w JSON, cofanie i ponawianie.
+* Pierwsza wersja okna (podgląd, suwaki, histogram, eksport, pomoc) i scenariusz prezentacji.
+
+**Marcin Wolder: edycja zdjęcia w oknie i rozszerzenia potoku**
+
+* Geometria zdjęcia: obrót o 90° złożony z orientacją z aparatu, prostowanie o dowolny kąt bez pustych rogów
+  i kadrowanie. To nowe etapy potoku z obsługą w silniku (zmiana kadru nie przelicza obróbki), zapisem w ustawieniach
+  i w trybie wsadowym.
+* Obsługa matryc Fujifilm X-Trans: wzór kolorów 6×6 w całym potoku i demozaikowanie X-Trans zgodne z `dcraw_process`.
+* Narzędzie kadrowania z proporcjami oraz zoom i przesuwanie podglądu z renderem w pełnej rozdzielczości.
+* Wygoda edycji: pola wartości przy suwakach, reset i oznaczanie zmienionych ustawień, porównanie przed/po, ostrzeżenie
+  o przepaleniach, biblioteka presetów, kopiowanie ustawień między zdjęciami i systemowe okno wyboru pliku.
+* Sekcja [AI policy](#ai-policy).
+
 ## Licencja
 
 Kod RawDev: MIT, zobacz [LICENSE](LICENSE).
