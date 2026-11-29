@@ -233,11 +233,14 @@ void WhiteBalanceStage::process(const Input& in, Output& out, const Params& para
 
 namespace {
 
-/// Demosaicing of a tile other than 2 x 2 (Fujifilm X-Trans, 6 x 6): the
-/// same rule as for Bayer, a missing colour is the mean of the 3 x 3
-/// neighbours that carry it. Every 3 x 3 window of the X-Trans tile holds
-/// red, green and blue, so only a window cut by the image border can miss a
-/// colour; that colour then comes from the 5 x 5 window.
+/// Demosaicing of a tile other than 2 x 2 (Fujifilm X-Trans, 6 x 6): a
+/// missing colour is the mean of the 3 x 3 neighbours that carry it, the
+/// direct ones counted twice and the diagonal ones once, as dcraw's bilinear
+/// interpolation does (on Bayer all same-colour neighbours of a site are of
+/// one kind, so there it is the plain mean of the Bayer path). Every 3 x 3
+/// window of the X-Trans tile holds red, green and blue, so only a window cut
+/// by the image border can miss a colour; that colour then comes from the
+/// 5 x 5 window, every photosite counted once.
 void demosaic_tile(const BayerFrame& frame, RgbImage& out, const core::Region& region) {
   const std::size_t width = frame.mosaic.width();
   const std::size_t height = frame.mosaic.height();
@@ -253,12 +256,12 @@ void demosaic_tile(const BayerFrame& frame, RgbImage& out, const core::Region& r
   for (std::size_t y = region.y; y < region.bottom(); ++y) {
     for (std::size_t x = region.x; x < region.right(); ++x) {
       std::array<float, 3> sum{};
-      std::array<int, 3> count{};
-      // Sums of every colour in the window of `reach` pixels around (y, x),
-      // clipped at the image border.
+      std::array<float, 3> weight{};
+      // Weighted sums of every colour in the window of `reach` pixels around
+      // (y, x), clipped at the image border.
       const auto gather = [&](std::size_t reach) {
         sum = {};
-        count = {};
+        weight = {};
         const std::size_t y0 = y > reach ? y - reach : 0;
         const std::size_t x0 = x > reach ? x - reach : 0;
         const std::size_t y1 = std::min(y + reach, height - 1);
@@ -266,13 +269,14 @@ void demosaic_tile(const BayerFrame& frame, RgbImage& out, const core::Region& r
         for (std::size_t ny = y0; ny <= y1; ++ny) {
           for (std::size_t nx = x0; nx <= x1; ++nx) {
             const std::size_t c = channel_at(ny, nx);
-            sum[c] += mosaic[ny, nx];
-            ++count[c];
+            const float w = reach == 1 && (ny == y || nx == x) ? 2.0F : 1.0F;
+            sum[c] += w * mosaic[ny, nx];
+            weight[c] += w;
           }
         }
       };
       gather(1);
-      if (count[0] == 0 || count[1] == 0 || count[2] == 0) {
+      if (weight[0] == 0.0F || weight[1] == 0.0F || weight[2] == 0.0F) {
         gather(2);  // border: a colour is missing from the cut 3 x 3 window
       }
       const std::size_t own = channel_at(y, x);
@@ -280,8 +284,8 @@ void demosaic_tile(const BayerFrame& frame, RgbImage& out, const core::Region& r
         float value = 0.0F;
         if (c == own) {
           value = mosaic[y, x];
-        } else if (count[c] > 0) {
-          value = sum[c] / static_cast<float>(count[c]);
+        } else if (weight[c] > 0.0F) {
+          value = sum[c] / weight[c];
         }
         planes[c][y, x] = value;
       }

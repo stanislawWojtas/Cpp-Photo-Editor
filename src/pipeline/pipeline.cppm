@@ -199,8 +199,9 @@ struct BilinearDemosaicParams {};
 /// Bilinear demosaicing: every missing colour of a photosite is the mean of
 /// the 3x3 neighbours that carry that colour; the measured colour is kept.
 /// Works for RGGB, BGGR, GRBG and GBRG and for the 6x6 Fujifilm X-Trans tile
-/// (every 3x3 window of it holds all three colours; where the image border
-/// cuts the window and a colour is missing, the 5x5 window is used for it).
+/// (every 3x3 window of it holds all three colours; direct neighbours count
+/// twice, diagonal ones once, as in dcraw; where the image border cuts the
+/// window and a colour is missing, the 5x5 window is used for it).
 /// Linear RGB input is passed through.
 struct BilinearDemosaicStage {
   using Input = SensorFrame;

@@ -210,11 +210,12 @@ TEST(XTransDemosaic, AveragesTheSameColourNeighbours) {
   const auto value = [](std::size_t y, std::size_t x) { return static_cast<float>((100 * y) + x) / 2000.0F; };
 
   // Inside: (7, 7) is green (tile position 1, 1); its 3 x 3 window has red at
-  // (6, 8) and (8, 7), blue at (7, 8) and (8, 6).
+  // (6, 8) diagonal and (8, 7) direct, blue at (7, 8) direct and (8, 6)
+  // diagonal. Direct neighbours count twice, diagonal ones once (as dcraw).
   ASSERT_EQ(cfa.at(7, 7), rawdev::io::CfaColor::Green);
   EXPECT_FLOAT_EQ((rgb.plane(1)[7, 7]), value(7, 7));  // measured value kept
-  EXPECT_FLOAT_EQ((rgb.plane(0)[7, 7]), (value(6, 8) + value(8, 7)) / 2.0F);
-  EXPECT_FLOAT_EQ((rgb.plane(2)[7, 7]), (value(7, 8) + value(8, 6)) / 2.0F);
+  EXPECT_FLOAT_EQ((rgb.plane(0)[7, 7]), (value(6, 8) + (2.0F * value(8, 7))) / 3.0F);
+  EXPECT_FLOAT_EQ((rgb.plane(2)[7, 7]), ((2.0F * value(7, 8)) + value(8, 6)) / 3.0F);
 
   // Corner: the cut 3 x 3 window at (0, 0) is all green, so red and blue come
   // from the 5 x 5 window: red at (0, 2), (2, 1); blue at (1, 2), (2, 0).
