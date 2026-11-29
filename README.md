@@ -283,7 +283,6 @@ Projekt zrobiliśmy we dwóch. Każdy odpowiadał za swoją część programu, r
 * Narzędzie kadrowania z proporcjami oraz zoom i przesuwanie podglądu z renderem w pełnej rozdzielczości.
 * Wygoda edycji: pola wartości przy suwakach, reset i oznaczanie zmienionych ustawień, porównanie przed/po, ostrzeżenie
   o przepaleniach, biblioteka presetów, kopiowanie ustawień między zdjęciami i systemowe okno wyboru pliku.
-* Sekcja [AI policy](#ai-policy).
 
 ## Licencja
 
