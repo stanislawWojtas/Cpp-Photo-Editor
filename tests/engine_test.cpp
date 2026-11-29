@@ -23,6 +23,8 @@
 // #include (GCC 14 cannot merge headers included after an import).
 #include "rawdev/engine/engine.hpp"
 
+#include "support/xtrans.hpp"
+
 import rawdev.core;
 import rawdev.io;
 import rawdev.pipeline;
@@ -121,6 +123,20 @@ TEST(TiledRender, FiltersHaveNoSeamsBetweenTiles) {
                                      .denoise = 0.6,
                                      .sharpen_amount = 1.0,
                                      .sharpen_radius = 1.5};
+  const auto untiled = pl::develop(raw, settings);
+  ASSERT_TRUE(untiled.has_value()) << untiled.error().message;
+  en::ThreadPool pool{4};
+  const auto tiled = en::develop_tiled(raw, settings, pool, {.tile_size = 16});
+  ASSERT_TRUE(tiled.has_value()) << tiled.error().message;
+  expect_identical(*tiled, *untiled);
+}
+
+TEST(TiledRender, XTransMatchesTheUntiledPipelineBitForBit) {
+  // 16-pixel tiles cut the 6 x 6 X-Trans tile anywhere: black level, hot
+  // pixels and demosaicing must not depend on where a tile starts.
+  auto raw = synthetic_raw(211, 97, rawdev::io::Orientation::Normal);
+  std::get<rawdev::io::BayerData>(raw.data).cfa = rawdev::test::xtrans_pattern();
+  const pl::DevelopSettings settings{.denoise = 0.4, .sharpen_amount = 0.8};
   const auto untiled = pl::develop(raw, settings);
   ASSERT_TRUE(untiled.has_value()) << untiled.error().message;
   en::ThreadPool pool{4};
