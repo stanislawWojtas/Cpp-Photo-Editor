@@ -198,12 +198,16 @@ struct BilinearDemosaicParams {};
 
 /// Bilinear demosaicing: every missing colour of a photosite is the mean of
 /// the 3x3 neighbours that carry that colour; the measured colour is kept.
-/// Works for RGGB, BGGR, GRBG and GBRG; linear RGB input is passed through.
+/// Works for RGGB, BGGR, GRBG and GBRG and for the 6x6 Fujifilm X-Trans tile
+/// (every 3x3 window of it holds all three colours; where the image border
+/// cuts the window and a colour is missing, the 5x5 window is used for it).
+/// Linear RGB input is passed through.
 struct BilinearDemosaicStage {
   using Input = SensorFrame;
   using Output = RgbImage;
   using Params = BilinearDemosaicParams;
-  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 1; }
+  /// 1 for Bayer, 2 for X-Trans at the image border.
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 2; }
   void process(const Input& in, Output& out, const Params& params) const;
   void prepare(const Input& in, Output& out, const Params& params) const;
   [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
