@@ -47,6 +47,13 @@ struct SettingsData {
   double sharpen_amount = 0.0;
   double sharpen_radius = 1.0;
   bool remove_hot_pixels = true;
+  // Geometry, the "geometry" object (written only when it changes the image).
+  int quarter_turns = 0;
+  double straighten_degrees = 0.0;
+  double crop_left = 0.0;
+  double crop_top = 0.0;
+  double crop_right = 1.0;
+  double crop_bottom = 1.0;
 };
 
 [[nodiscard]] std::string data_to_json(const SettingsData& data);

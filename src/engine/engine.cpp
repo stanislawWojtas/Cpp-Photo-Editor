@@ -73,6 +73,32 @@ bool run_filters(const pipeline::FilterPlan& plan, pipeline::RgbImage& image, Th
   return true;
 }
 
+/// Runs the geometry stages of `plan` (orientation, straighten, crop) from
+/// `in` into `out`; `plan` must not be empty. Returns false if cancelled.
+bool run_geometry(const pipeline::GeometryPlan& plan, const pipeline::RgbImage& in, pipeline::RgbImage& out,
+                  ThreadPool& pool, std::size_t tile_size, const std::stop_token& stop, std::size_t& tiles) {
+  const pipeline::RgbImage* current = &in;  // the first stage reads `in`, the next ones `out`
+  const auto step = [&](const auto& stage, const auto& params) {
+    pipeline::RgbImage next;
+    std::size_t count = 0;
+    if (!run_tiled(stage, *current, next, params, pool, tile_size, stop, count)) {
+      return false;
+    }
+    tiles += count;
+    out = std::move(next);
+    current = &out;
+    return true;
+  };
+  if (plan.orientation != io::Orientation::Normal &&
+      !step(pipeline::OrientationStage{}, pipeline::OrientationParams{.orientation = plan.orientation})) {
+    return false;
+  }
+  if (plan.straighten && !step(pipeline::StraightenStage{}, *plan.straighten)) {
+    return false;
+  }
+  return !plan.crop || step(pipeline::CropStage{}, *plan.crop);
+}
+
 }  // namespace detail
 
 std::expected<pipeline::RgbImage, RenderError> develop_tiled(const io::RawImage& raw,
@@ -121,15 +147,15 @@ std::expected<pipeline::RgbImage, RenderError> develop_tiled(const io::RawImage&
     if (!detail::run_filters(pipeline::filter_plan(settings), rgb, pool, options.tile_size, stop)) {
       return cancelled();
     }
-    if (raw.metadata.orientation == io::Orientation::Normal) {
+    const pipeline::GeometryPlan geometry = pipeline::geometry_plan(raw.metadata, settings);
+    if (geometry.empty()) {
       return Result{std::in_place, std::move(rgb)};
     }
-    pipeline::RgbImage oriented;
-    if (!detail::run_tiled(pipeline::OrientationStage{}, rgb, oriented, {.orientation = raw.metadata.orientation}, pool,
-                           options.tile_size, stop, tiles)) {
+    pipeline::RgbImage shaped;
+    if (!detail::run_geometry(geometry, rgb, shaped, pool, options.tile_size, stop, tiles)) {
       return cancelled();
     }
-    return Result{std::in_place, std::move(oriented)};
+    return Result{std::in_place, std::move(shaped)};
   } catch (const std::bad_alloc&) {
     return std::unexpected<RenderError>(
         RenderError{.code = RenderErrorCode::Pipeline, .message = "not enough memory to develop the image"});
@@ -198,10 +224,16 @@ void DevelopSession::set_exposure(double ev) {
 }
 
 void DevelopSession::set_settings(const pipeline::DevelopSettings& settings) {
-  // Hot-pixel removal runs before demosaicing; every other setting after it.
+  // Hot-pixel removal runs before demosaicing, the geometry after the point
+  // stage; turning or cropping alone keeps the developed pixels.
+  if (settings == impl_->settings) {
+    return;
+  }
   const bool mosaic_changed = settings.remove_hot_pixels != impl_->settings.remove_hot_pixels;
+  const bool look_changed = !pipeline::same_look(settings, impl_->settings);
   impl_->settings = settings;
-  impl_->parameter_changed.emit(static_cast<int>(mosaic_changed ? StageId::BlackLevel : StageId::PointOps));
+  const StageId first = mosaic_changed ? StageId::BlackLevel : look_changed ? StageId::PointOps : StageId::Orientation;
+  impl_->parameter_changed.emit(static_cast<int>(first));
 }
 
 void DevelopSession::set_contrast(double contrast) {
@@ -313,25 +345,24 @@ std::expected<std::shared_ptr<const pipeline::RgbImage>, RenderError> DevelopSes
       cached("point ops");
     }
 
-    // 4. Orientation.
+    // 4. Geometry: orientation (camera + user turns), straightening, crop.
     if (s.output == nullptr) {
-      const auto orientation = s.raw.metadata.orientation;
-      if (orientation == io::Orientation::Normal) {
+      const pipeline::GeometryPlan geometry = pipeline::geometry_plan(s.raw.metadata, s.settings);
+      if (geometry.empty()) {
         s.output = s.developed;
       } else {
-        auto oriented = std::make_shared<pipeline::RgbImage>();
-        StageProfiler::Scope timer{s.profiler, "orientation"};
+        auto shaped = std::make_shared<pipeline::RgbImage>();
+        StageProfiler::Scope timer{s.profiler, "geometry"};
         std::size_t tiles = 0;
-        if (!detail::run_tiled(pipeline::OrientationStage{}, *s.developed, *oriented, {.orientation = orientation},
-                               s.pool, s.tile_size, stop, tiles)) {
+        if (!detail::run_geometry(geometry, *s.developed, *shaped, s.pool, s.tile_size, stop, tiles)) {
           return cancelled();
         }
         timer.stop(tiles);
-        s.output = std::move(oriented);
+        s.output = std::move(shaped);
       }
       ++s.statistics.orientation_runs;
     } else {
-      cached("orientation");
+      cached("geometry");
     }
     return Result{std::in_place, s.output};
   } catch (const std::bad_alloc&) {

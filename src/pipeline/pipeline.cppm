@@ -285,6 +285,71 @@ struct OrientationStage {
   void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
 };
 
+struct StraightenParams {
+  /// Rotation in degrees, positive = clockwise.
+  double degrees = 0.0;
+};
+
+/// Size of a width x height image straightened by `degrees`: the largest
+/// centred rectangle with the same aspect ratio that the rotated image covers
+/// completely (no empty corners). At least 1 x 1.
+[[nodiscard]] std::array<std::size_t, 2> straightened_size(std::size_t width, std::size_t height,
+                                                           double degrees) noexcept;
+
+/// Rotates the image by any angle around its centre (bilinear sampling) and
+/// crops it to straightened_size, as a tilted horizon is fixed. Output must
+/// be a different object than the input; a region of the output may read
+/// from anywhere in the input.
+struct StraightenStage {
+  using Input = RgbImage;
+  using Output = RgbImage;
+  using Params = StraightenParams;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 0; }
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
+/// The part of the image to keep, as fractions of its width and height, so
+/// the same crop fits the preview and the full-resolution export:
+/// 0 <= left < right <= 1 and 0 <= top < bottom <= 1. The default keeps all.
+struct CropRect {
+  double left = 0.0;
+  double top = 0.0;
+  double right = 1.0;
+  double bottom = 1.0;
+  friend bool operator==(const CropRect&, const CropRect&) = default;
+};
+
+/// Pixels of a width x height image inside the crop, rounded to whole
+/// pixels, at least 1 x 1 and inside the image. Values outside [0, 1] are
+/// clamped and swapped edges are put in order.
+[[nodiscard]] core::Region crop_region(const CropRect& crop, std::size_t width, std::size_t height) noexcept;
+
+struct CropParams {
+  CropRect crop{};
+};
+
+/// Keeps the crop_region of the image. Output must be a different object.
+struct CropStage {
+  using Input = RgbImage;
+  using Output = RgbImage;
+  using Params = CropParams;
+  [[nodiscard]] static constexpr std::size_t radius(const Params& /*params*/) noexcept { return 0; }
+  void process(const Input& in, Output& out, const Params& params) const;
+  void prepare(const Input& in, Output& out, const Params& params) const;
+  [[nodiscard]] core::Region output_region(const Input& in, const Params& params) const;
+  void process_region(const Input& in, Output& out, const Params& params, const core::Region& region) const;
+};
+
+/// The orientation that shows the image as `orientation` does and then turns
+/// it by `quarter_turns` x 90 degrees clockwise (negative: anticlockwise), so
+/// the user's rotation needs no stage of its own. Every EXIF orientation is a
+/// horizontal mirror (or none) followed by 0-3 clockwise turns; the user's
+/// turns add to those.
+[[nodiscard]] io::Orientation rotate_orientation(io::Orientation orientation, int quarter_turns) noexcept;
+
 static_assert(PipelineStage<BlackLevelStage>);
 static_assert(PipelineStage<WhiteBalanceStage>);
 static_assert(PipelineStage<BilinearDemosaicStage>);
@@ -296,6 +361,8 @@ static_assert(TileableStage<BlackLevelStage>);
 static_assert(TileableStage<BilinearDemosaicStage>);
 static_assert(TileableStage<FusedPointStage>);
 static_assert(TileableStage<OrientationStage>);
+static_assert(TileableStage<StraightenStage>);
+static_assert(TileableStage<CropStage>);
 
 // ---------------------------------------------------------------------------
 // Filters (stage 6), on the gamma-encoded output
@@ -386,19 +453,25 @@ static_assert(TileableStage<HotPixelStage>);
 // ---------------------------------------------------------------------------
 
 /// White balance chosen by the camera (falls back to daylight if absent).
-struct AsShotWhiteBalance {};
+struct AsShotWhiteBalance {
+  friend bool operator==(const AsShotWhiteBalance&, const AsShotWhiteBalance&) = default;
+};
 /// Daylight (D65) white balance from the camera colour matrix.
-struct DaylightWhiteBalance {};
+struct DaylightWhiteBalance {
+  friend bool operator==(const DaylightWhiteBalance&, const DaylightWhiteBalance&) = default;
+};
 /// Explicit R, G, B multipliers.
 struct ManualWhiteBalance {
   float red = 1.0F;
   float green = 1.0F;
   float blue = 1.0F;
+  friend bool operator==(const ManualWhiteBalance&, const ManualWhiteBalance&) = default;
 };
 /// Colour temperature in kelvin (2000-25000) and tint (-100 green .. +100 magenta).
 struct TemperatureWhiteBalance {
   double kelvin = 6504.0;
   double tint = 0.0;
+  friend bool operator==(const TemperatureWhiteBalance&, const TemperatureWhiteBalance&) = default;
 };
 
 using WhiteBalanceSetting =
@@ -445,7 +518,34 @@ struct DevelopSettings {
   double filter_scale = 1.0;
   /// Replace hot pixels in the mosaic before demosaicing.
   bool remove_hot_pixels = true;
+
+  // The user's geometry, after the camera orientation and in this order:
+  /// Clockwise 90-degree turns (any integer, counted modulo 4).
+  int quarter_turns = 0;
+  /// Straightening in degrees, positive = clockwise, clamped to -45 .. 45.
+  double straighten_degrees = 0.0;
+  /// Crop of the turned and straightened image.
+  CropRect crop{};
+
+  friend bool operator==(const DevelopSettings&, const DevelopSettings&) = default;
 };
+
+/// The settings without the geometry are equal: the same pixels before the
+/// geometry stages (a session then only has to redo those).
+[[nodiscard]] bool same_look(const DevelopSettings& a, const DevelopSettings& b) noexcept;
+
+inline constexpr double max_straighten_degrees = 45.0;
+
+/// Geometry stages after the point stage and the filters; an empty optional
+/// (or Normal orientation) skips the stage.
+struct GeometryPlan {
+  /// The camera orientation followed by the user's quarter turns.
+  io::Orientation orientation = io::Orientation::Normal;
+  std::optional<StraightenParams> straighten{};
+  std::optional<CropParams> crop{};
+  [[nodiscard]] bool empty() const noexcept { return orientation == io::Orientation::Normal && !straighten && !crop; }
+};
+[[nodiscard]] GeometryPlan geometry_plan(const io::RawMetadata& metadata, const DevelopSettings& settings) noexcept;
 
 /// Filters to run after the point stage; empty optional = off.
 struct FilterPlan {
@@ -461,7 +561,8 @@ struct FilterPlan {
 /// White level must be above the black level; returns the error otherwise.
 [[nodiscard]] std::expected<BlackLevelParams, PipelineError> black_level_params(const io::RawMetadata& metadata);
 
-/// Runs every stage. The result is gamma-encoded sRGB in [0, 1], upright.
+/// Runs every stage. The result is gamma-encoded sRGB in [0, 1], upright,
+/// then turned, straightened and cropped as the settings say.
 [[nodiscard]] std::expected<RgbImage, PipelineError> develop(const io::RawImage& raw,
                                                              const DevelopSettings& settings = {});
 

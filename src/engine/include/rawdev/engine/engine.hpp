@@ -144,7 +144,8 @@ struct RenderOptions {
                                                                            const RenderOptions& options = {},
                                                                            std::stop_token stop = {});
 
-/// Stages of a session, in pipeline order.
+/// Stages of a session, in pipeline order. Orientation is the geometry stage:
+/// camera orientation and user turns, straightening and crop.
 enum class StageId : std::uint8_t { BlackLevel, Demosaic, PointOps, Orientation };
 
 /// One open RAW file with its settings and cached stage results.
@@ -183,7 +184,7 @@ class DevelopSession {
     std::size_t black_level_runs = 0;
     std::size_t demosaic_runs = 0;
     std::size_t point_runs = 0;
-    std::size_t orientation_runs = 0;
+    std::size_t orientation_runs = 0;  // the geometry stage
   };
   [[nodiscard]] Statistics statistics() const noexcept;
 

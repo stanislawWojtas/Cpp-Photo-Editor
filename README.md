@@ -16,7 +16,8 @@ kafelkach. Program ma okno z podglądem na żywo (Dear ImGui) i tryb wsadowy w w
 * Potok napisany ręcznie: czerń, usuwanie gorących pikseli, demozaikowanie bilinearne, balans bieli (z aparatu,
   temperatura/odcień, ręczny), macierz koloru kamera → XYZ → Rec.2020 → sRGB, odzyskiwanie przepalonych świateł,
   ekspozycja, kontrast, cienie/światła (monotoniczny spline), nasycenie, filtr bilateralny, unsharp mask, gamma sRGB
-  z tablicy liczonej w czasie kompilacji, orientacja z aparatu.
+  z tablicy liczonej w czasie kompilacji, orientacja z aparatu, obrót o 90°, prostowanie o dowolny kąt (interpolacja
+  dwuliniowa, bez pustych rogów) i kadrowanie.
 * Zgodność z wzorcem: wynik bez dodatkowych korekt różni się od `dcraw_process` z LibRaw o 70–84 dB PSNR.
 * Silnik: kafelki 256×256 na puli wątków, anulowanie przestarzałego renderu, pamięć podręczna etapów (Boost.Signals2),
   pomiar czasu etapów.
@@ -29,7 +30,8 @@ kafelkach. Program ma okno z podglądem na żywo (Dear ImGui) i tryb wsadowy w w
 
 Potrzebne: CMake ≥ 3.28, Ninja ≥ 1.11, vcpkg i kompilator C++23 z modułami: MSVC 2022 (17.10+), GCC 14, Clang 19 albo
 LLVM z Homebrew na macOS. Wszystkie biblioteki (LibRaw, libjpeg-turbo, libpng, libtiff, Boost.Signals2,
-Boost.Program_options, nlohmann/json, GLFW, Dear ImGui, GoogleTest, Google Benchmark, kokkos/mdspan) instaluje vcpkg
+Boost.Program_options, nlohmann/json, GLFW, Dear ImGui, portable-file-dialogs, GoogleTest, Google Benchmark,
+kokkos/mdspan) instaluje vcpkg
 z pliku `vcpkg.json`; pierwsza konfiguracja trwa przez to kilkanaście minut.
 
 ### 1. vcpkg (jednorazowo)
@@ -76,6 +78,9 @@ cmake --workflow --preset linux-gcc-release
 ./build/linux-gcc-release/src/rawdev
 ```
 
+Okno wyboru pliku (*Browse...*) korzysta na Linuksie z programu `zenity` albo `kdialog` (`sudo apt install zenity`).
+Bez nich ścieżkę wpisuje się ręcznie albo przeciąga plik na okno.
+
 Clang: `sudo apt install clang-19 clang-tools-19` i preset `linux-clang-release` (Clang 18 nie wystarcza, zobacz
 [OGRANICZENIA.md](docs/OGRANICZENIA.md) #9). Build z AddressSanitizer i UBSan: `cmake --workflow --preset
 linux-clang-asan`.
@@ -106,16 +111,31 @@ rawdev                      # samo okno
 rawdev --gui zdjecie.cr3    # okno od razu z tym zdjęciem
 ```
 
-* **Otwieranie**: ścieżka w polu *RAW file* i *Open* (Enter) albo przeciągnięcie pliku na okno. Błąd wczytywania
-  pojawia się na czerwono.
+* **Otwieranie**: *Browse...*, **File → Open...** albo Ctrl+O otwiera systemowe okno wyboru pliku (startuje w folderze
+  otwartego zdjęcia i pokazuje pliki RAW). Można też wpisać ścieżkę w polu *RAW file* i nacisnąć *Open* (Enter) albo
+  przeciągnąć plik na okno. Błąd wczytywania pojawia się na czerwono.
 * **Develop**: ekspozycja (EV) z przyciskiem *Auto* (z histogramu), balans bieli (*As shot* albo temperatura
   i odcień), kontrast, odzyskiwanie świateł, cienie, światła, nasycenie. **Detail**: odszumianie, wyostrzanie
   (siła, promień).
-* **Preview**: czas ostatniego renderu w ms i histogram RGB. Ruch suwaka przerywa trwający render, więc okno się nie
-  blokuje.
-* **Preset**: *Load preset* / *Save preset* (ten sam JSON co ustawienia zdjęcia).
+* **Suwaki**: obok każdego jest pole, w które można wpisać dokładną wartość. Podwójne kliknięcie nazwy suwaka
+  przywraca wartość domyślną. Nazwa suwaka lub checkboxa, który różni się od wartości domyślnej, jest pomarańczowa.
+* **Preview**: *Show original* (klawisz `\`) pokazuje zdjęcie bez twoich zmian, do porównania przed/po. *Show
+  clipping* (klawisz `J`) zaznacza przepalone światła na czerwono i czarne cienie na niebiesko. Pod spodem czas
+  ostatniego renderu w ms i histogram RGB. Ruch suwaka przerywa trwający render, więc okno się nie blokuje.
+* **Presets**: lista zapisanych presetów (wybór od razu stosuje preset, Ctrl+Z cofa), pole nazwy z *Save* i *Delete*.
+  Presety to pliki JSON w `~/Library/Application Support/RawDev/presets` (macOS), `%APPDATA%\RawDev\presets`
+  (Windows) albo `~/.config/rawdev/presets` (Linux). W *Preset file* można wczytać lub zapisać preset pod dowolną
+  ścieżką, np. dla wiersza poleceń.
+* **Crop & rotate**: *Rotate left/right* obraca o 90° (kadr obraca się razem ze zdjęciem), *Straighten* prostuje
+  o ±45°. *Crop...* pokazuje całe zdjęcie z ramką kadru: przeciąga się rogi, krawędzie albo środek, *Ratio* trzyma
+  proporcje (1:1, 4:3, 3:2, 16:9, pionowe, oryginalne), Enter zatwierdza, Esc cofa. Kadr i obrót zapisują się
+  w ustawieniach zdjęcia (tryb wsadowy też je stosuje), ale nie w presetach ani przy *Paste settings*.
+* **Zoom**: kółko myszy przybliża w miejscu kursora (do 400%), przeciąganie przesuwa zdjęcie, podwójne kliknięcie
+  przełącza *Fit* / *100%* (Ctrl+0 / Ctrl+1). Powyżej rozdzielczości podglądu w tle liczy się całe zdjęcie w pełnej
+  rozdzielczości, więc przy 100% widać prawdziwe piksele.
 * **Export**: ścieżka `.jpg`, `.png` lub `.tif`, plik w pełnej rozdzielczości liczony w tle.
-* **Edit → Undo/Redo** (Ctrl+Z / Ctrl+Y) i **Help**.
+* **Edit → Undo/Redo** (Ctrl+Z / Ctrl+Y), **Edit → Copy/Paste settings** (Ctrl+Shift+C / Ctrl+Shift+V: ustawienia
+  przez schowek, np. na następne zdjęcie) i **Help**.
 
 Ustawienia każdego zdjęcia zapisują się w `zdjecie.cr3.rawdev.json` obok niego i wracają przy ponownym otwarciu.
 Teksty okna są po angielsku, bo domyślna czcionka Dear ImGui nie ma polskich znaków.
@@ -147,14 +167,17 @@ flowchart LR
   E --> F["jedno przejście punktowe:<br/>balans bieli, odzyskiwanie świateł,<br/>ekspozycja, macierz → Rec.2020,<br/>kontrast, nasycenie, → sRGB, gamma, krzywa"]
   F --> G[odszumianie bilateralne]
   G --> H[unsharp mask]
-  H --> I[orientacja]
-  I --> J[podgląd / JPEG, PNG, TIFF]
+  H --> I["orientacja z aparatu<br/>+ obrót o 90°"]
+  I --> K[prostowanie]
+  K --> L[kadr]
+  L --> J[podgląd / JPEG, PNG, TIFF]
 ```
 
 Każdy etap to osobny typ spełniający koncept `PipelineStage`; etapy dzielone na kafelki spełniają `TileableStage`
-i czytają co najwyżej `radius` pikseli poza swoim kafelkiem, więc wynik z kafelkami jest bit w bit taki sam jak bez
-nich. Demozaikowanie nie zależy od żadnego suwaka, więc w oknie liczy się raz na plik; zmiana suwaka przelicza tylko
-etapy za nim (unieważnianie przez Boost.Signals2).
+i zapisują tylko swój kafelek wyniku (filtry czytają co najwyżej `radius` pikseli poza nim, etapy geometrii dowolne
+piksele niezmienianego wejścia), więc wynik z kafelkami jest bit w bit taki sam jak bez nich. Demozaikowanie nie
+zależy od żadnego suwaka, więc w oknie liczy się raz na plik; zmiana suwaka przelicza tylko etapy za nim
+(unieważnianie przez Boost.Signals2), a obrót, prostowanie i kadr tylko etapy geometrii na końcu.
 
 ```
 src/

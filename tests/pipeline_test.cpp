@@ -332,6 +332,45 @@ INSTANTIATE_TEST_SUITE_P(Exif, OrientationTest,
                            return "Exif" + std::to_string(static_cast<int>(test.param.orientation));
                          });
 
+[[nodiscard]] bool same_pixels(const pl::RgbImage& a, const pl::RgbImage& b) {
+  if (a.width() != b.width() || a.height() != b.height()) {
+    return false;
+  }
+  for (std::size_t c = 0; c < 3; ++c) {
+    if (!std::ranges::equal(a.plane_data(c), b.plane_data(c))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+TEST(RotateOrientation, EqualsTheCameraOrientationFollowedByClockwiseTurns) {
+  // For every EXIF case: orienting with the composed value gives the same
+  // pixels as orienting as shot and then turning 90 degrees clockwise n times.
+  for (int exif = 1; exif <= 8; ++exif) {
+    const auto camera = static_cast<O>(exif);
+    pl::RgbImage expected;
+    pl::OrientationStage{}.process(numbered(), expected, {.orientation = camera});
+    for (int turns = 0; turns < 4; ++turns) {
+      pl::RgbImage composed;
+      pl::OrientationStage{}.process(numbered(), composed, {.orientation = pl::rotate_orientation(camera, turns)});
+      EXPECT_TRUE(same_pixels(composed, expected)) << "exif " << exif << ", turns " << turns;
+      pl::RgbImage turned;
+      pl::OrientationStage{}.process(expected, turned, {.orientation = O::Rotate90CW});
+      expected = std::move(turned);
+    }
+  }
+}
+
+TEST(RotateOrientation, TurnsWrapAroundAndMayBeNegative) {
+  EXPECT_EQ(pl::rotate_orientation(O::Normal, 1), O::Rotate90CW);
+  EXPECT_EQ(pl::rotate_orientation(O::Normal, -1), O::Rotate90CCW);
+  EXPECT_EQ(pl::rotate_orientation(O::Rotate90CW, 3), O::Normal);
+  EXPECT_EQ(pl::rotate_orientation(O::MirrorHorizontal, 2), O::MirrorVertical);
+  EXPECT_EQ(pl::rotate_orientation(O::Transpose, 8), O::Transpose);
+  EXPECT_EQ(pl::rotate_orientation(O::Rotate180, -6), O::Normal);
+}
+
 // ---------------------------------------------------------------------------
 // White balance resolution
 // ---------------------------------------------------------------------------

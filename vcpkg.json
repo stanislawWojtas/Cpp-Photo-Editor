@@ -23,6 +23,7 @@
     },
     "mdspan",
     "nlohmann-json",
+    "portable-file-dialogs",
     {
       "name": "tiff",
       "default-features": false,

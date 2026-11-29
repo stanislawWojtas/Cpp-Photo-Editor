@@ -82,6 +82,69 @@ TEST(SettingsFile, RoundTripsThroughJsonAndRejectsBadFiles) {
   fs::remove_all(dir);
 }
 
+TEST(Presets, SavesListsLoadsAndRemovesNamedPresets) {
+  namespace st = rawdev::settings;
+  const fs::path root = fresh_dir("rawdev_presets_test");
+  const fs::path dir = root / "presets";  // created by the first save
+  EXPECT_TRUE(st::list_presets(dir).empty());
+
+  // Names are UTF-8 and may contain spaces and Polish letters.
+  const std::string warm = "Ciepły wieczór";
+  ASSERT_TRUE(st::save_preset(dir, warm, {.exposure_ev = 0.5}).has_value());
+  ASSERT_TRUE(st::save_preset(dir, "B&W", {.saturation = 0.0}).has_value());
+  std::ofstream{dir / "notes.txt"} << "not a preset";
+  EXPECT_EQ(st::list_presets(dir), (std::vector<std::string>{"B&W", warm}));
+
+  const auto file = st::preset_file(dir, warm);
+  ASSERT_TRUE(file.has_value());
+  const auto loaded = st::load(*file);
+  ASSERT_TRUE(loaded.has_value()) << loaded.error().message;
+  EXPECT_DOUBLE_EQ(loaded->exposure_ev, 0.5);
+
+  // Saving under an existing name replaces the preset.
+  ASSERT_TRUE(st::save_preset(dir, warm, {.exposure_ev = 1.0}).has_value());
+  EXPECT_DOUBLE_EQ(st::load(*file)->exposure_ev, 1.0);
+
+  ASSERT_TRUE(st::remove_preset(dir, "B&W").has_value());
+  EXPECT_EQ(st::list_presets(dir), (std::vector<std::string>{warm}));
+  EXPECT_EQ(st::remove_preset(dir, "B&W").error().code, st::SettingsErrorCode::Io);
+
+  // A name must not leave the folder.
+  for (const std::string_view bad : {"", ".", "..", "../outside", "a/b", "a\\b", "C:x"}) {
+    EXPECT_EQ(st::preset_file(dir, bad).error().code, st::SettingsErrorCode::InvalidValue) << bad;
+    EXPECT_FALSE(st::save_preset(dir, bad, {}).has_value()) << bad;
+  }
+  EXPECT_FALSE(fs::exists(root / "outside.json"));
+  fs::remove_all(root);
+}
+
+TEST(SettingsFile, StoresTheGeometryOnlyWhenItChangesTheImage) {
+  namespace st = rawdev::settings;
+  const pl::DevelopSettings shaped{.exposure_ev = 0.3,
+                                   .quarter_turns = 3,
+                                   .straighten_degrees = -2.5,
+                                   .crop = {.left = 0.1, .top = 0.2, .right = 0.9, .bottom = 0.7}};
+  const auto back = st::from_json(st::to_json(shaped));
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_EQ(back->quarter_turns, 3);
+  EXPECT_DOUBLE_EQ(back->straighten_degrees, -2.5);
+  EXPECT_EQ(back->crop, shaped.crop);
+
+  // No geometry, no "geometry" object: files of older versions look the same.
+  EXPECT_EQ(st::to_json({}).find("geometry"), std::string::npos);
+  EXPECT_EQ(st::from_json(R"({"exposure_ev": 1.0})")->crop, pl::CropRect{});
+
+  // A preset is a look for any photo: the geometry is left out.
+  const fs::path dir = fresh_dir("rawdev_preset_geometry_test");
+  ASSERT_TRUE(st::save_preset(dir, "look", shaped).has_value());
+  const auto preset = st::load(*st::preset_file(dir, "look"));
+  ASSERT_TRUE(preset.has_value()) << preset.error().message;
+  EXPECT_DOUBLE_EQ(preset->exposure_ev, 0.3);
+  EXPECT_EQ(preset->quarter_turns, 0);
+  EXPECT_EQ(preset->crop, pl::CropRect{});
+  fs::remove_all(dir);
+}
+
 TEST(Batch, SkipsABrokenFileAndExportsTheOthers) {
   const auto sample = rawdev::test::sample("panasonic_dmc-lx7.rw2");
   RAWDEV_REQUIRE_SAMPLE(sample);

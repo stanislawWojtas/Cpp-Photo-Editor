@@ -462,4 +462,36 @@ void OrientationStage::process(const Input& in, Output& out, const Params& param
   process_region(in, out, params, output_region(in, params));
 }
 
+namespace {
+
+/// An orientation as "mirror horizontally (or not), then turn clockwise".
+struct TurnedMirror {
+  int turns;    // 0..3 clockwise quarter turns
+  bool mirror;  // horizontal mirror before the turns
+};
+
+// Index: EXIF value - 1. Transpose is the mirror then three clockwise turns,
+// Transverse the mirror then one (see the maps in orient_region).
+constexpr std::array<TurnedMirror, 8> as_turns{{{.turns = 0, .mirror = false},
+                                                {.turns = 0, .mirror = true},
+                                                {.turns = 2, .mirror = false},
+                                                {.turns = 2, .mirror = true},
+                                                {.turns = 3, .mirror = true},
+                                                {.turns = 1, .mirror = false},
+                                                {.turns = 1, .mirror = true},
+                                                {.turns = 3, .mirror = false}}};
+
+}  // namespace
+
+io::Orientation rotate_orientation(io::Orientation orientation, int quarter_turns) noexcept {
+  const TurnedMirror start = as_turns[static_cast<std::size_t>(orientation) - 1];
+  const int turns = (((start.turns + quarter_turns) % 4) + 4) % 4;
+  for (std::size_t i = 0; i < as_turns.size(); ++i) {
+    if (as_turns[i].turns == turns && as_turns[i].mirror == start.mirror) {
+      return static_cast<io::Orientation>(i + 1);
+    }
+  }
+  return orientation;  // unreachable: every (turns, mirror) pair is in the table
+}
+
 }  // namespace rawdev::pipeline

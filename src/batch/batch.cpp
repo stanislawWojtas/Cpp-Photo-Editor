@@ -107,11 +107,9 @@ bool matches_pattern(std::string_view name, std::string_view pattern) {
 }
 
 bool is_raw_extension(const fs::path& path) {
-  static constexpr std::array<std::string_view, 12> extensions{".dng", ".cr2", ".cr3", ".nef", ".nrw", ".arw",
-                                                               ".rw2", ".orf", ".raf", ".pef", ".srw", ".raw"};
   std::string extension = utf8(path.extension());
   std::ranges::transform(extension, extension.begin(), lower);
-  return std::ranges::find(extensions, extension) != extensions.end();
+  return std::ranges::find(raw_extensions, extension) != raw_extensions.end();
 }
 
 InputList collect_inputs(std::span<const std::string> arguments) {

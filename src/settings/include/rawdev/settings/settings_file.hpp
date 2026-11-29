@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "rawdev/settings/settings_data.hpp"
 
@@ -35,5 +36,31 @@ namespace rawdev::settings {
 
 /// Reads a sidecar or a preset.
 [[nodiscard]] std::expected<pipeline::DevelopSettings, SettingsError> load(const std::filesystem::path& file);
+
+// ---------------------------------------------------------------------------
+// Named presets of the GUI: "<name>.json" files in one folder
+// ---------------------------------------------------------------------------
+
+/// %APPDATA%\RawDev\presets on Windows, ~/Library/Application Support/RawDev/presets
+/// on macOS, $XDG_CONFIG_HOME/rawdev/presets (default ~/.config) elsewhere.
+/// Empty when the variable it is built from is not set.
+[[nodiscard]] std::filesystem::path default_preset_dir();
+
+/// Names (UTF-8) of the presets in dir, sorted; empty if dir does not exist.
+[[nodiscard]] std::vector<std::string> list_presets(const std::filesystem::path& dir);
+
+/// The file of preset `name` (UTF-8) in dir. A name that is empty or could
+/// leave the folder ("/", "\", ":", "." or "..") is an InvalidValue error.
+[[nodiscard]] std::expected<std::filesystem::path, SettingsError> preset_file(const std::filesystem::path& dir,
+                                                                              std::string_view name);
+
+/// Saves settings as preset `name`, creating dir if needed. An existing
+/// preset of that name is replaced. The geometry (turns, straightening,
+/// crop) belongs to one photo and is left out.
+[[nodiscard]] std::expected<void, SettingsError> save_preset(const std::filesystem::path& dir, std::string_view name,
+                                                             const pipeline::DevelopSettings& settings);
+
+/// Deletes preset `name`; an error if it does not exist.
+[[nodiscard]] std::expected<void, SettingsError> remove_preset(const std::filesystem::path& dir, std::string_view name);
 
 }  // namespace rawdev::settings
